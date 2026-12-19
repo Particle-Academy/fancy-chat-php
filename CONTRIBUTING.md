@@ -24,7 +24,7 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
 | `src/FancyChat.php` | The manager: host binding, append, snapshot, poll, SSE, send, runTurn, decide, answer, cancel, unsend, reap. |
 | `src/Http/ChatController.php` | Thin HTTP. Every JSON body goes through `Json::encode`. |
 | `src/Jobs/RunTurn.php` | The queued turn. |
-| `src/Prism/` | `HarnessBackend` (RunStep g282.1 mapping, approvals, cancel, attachments) and the optional `KnowledgeBridge` (prism-graph >=0.4) with its `KnowledgeController` (the cacheable route actions). Folded in from fancy-chat-prism-php in 0.2.0, same class names. |
+| `src/Prism/` | `HarnessBackend` (base RunStep g282.1; g282.4 only for tool calls, approvals, cancel, attachments) and the optional `KnowledgeBridge` (prism-graph >=0.4) with its `KnowledgeController` (the cacheable route actions). Folded in from fancy-chat-prism-php in 0.2.0, same class names. |
 | `tests/Harness/` | The Harness suite, namespaced `FancyChat\Tests\Harness` (its helpers in `helpers.php`), with `Support/FakeSession` (a real Session subclass yielding real RunSteps) and the real-Harness integration tests on Prism's fake model. |
 | `tests/sabotage.php`, `tests/sabotage-prism.php` | One mutation at a time; every one must turn the suite red. A new clause in `src/Prism/` gets a mutation in `sabotage-prism.php`. |
 | `src/Undoable.php`, `src/Console/CommitUndoCommand.php` | Undo windows: the host's commit/revert, and the committer. |

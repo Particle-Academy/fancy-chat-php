@@ -8,6 +8,33 @@ version number is not a stability promise until 1.0; read the entry.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
+### Added
+
+- Support the announced Prism Harness 0.27 `g282.4` contract for `tool_call`
+  steps only. Other steps still require `g282.1`; unknown versions still fail
+  the turn before rendering anything from that step.
+- Preserve a tool call with unavailable arguments as
+  `x-fancy-chat-prism.tool-call-arguments-unavailable`, with its call id, name,
+  `args: null` and `argumentsMalformed: true`. Its result stays in the same
+  extension namespace. A plain-text message says that arguments are unavailable,
+  so existing clients show the status without needing a new core wire shape.
+
+### Fixed
+
+- Never turn an unavailable argument value into an empty object, an ordinary
+  tool row, or an approvable empty call. Snapshots and event replay preserve the
+  distinction. Valid `g282.1` calls, including real empty argument objects, are
+  unchanged. Malformed calls no longer fail a turn merely because their step
+  uses `g282.4`; an unexpected approval request for one is refused explicitly.
+- No dependency range is widened. Update this PHP package before resolving
+  Harness 0.27. The shared tool projection still supports object arguments only;
+  a typed unavailable-argument tool row and companion client releases are a
+  separate follow-up. Harness 0.27 itself was not installed during this release
+  preparation; the new format is covered by wire fixtures alongside the current
+  supported Harness runtime.
+
 ## [0.5.0] - 2026-11-24
 
 ### Added

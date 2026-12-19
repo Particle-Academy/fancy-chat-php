@@ -43,7 +43,8 @@ $mutations = [
     ['RunFailed ignored', $file, "                    : ['finishReason' => null, 'settle' => self::turnEnd(null, \$event->exception, true)];", "                    : ['finishReason' => null, 'settle' => null];"],
     ['turnEnd ignores isRoot', $file, "        if (! \$isRoot) {\n            return null;\n        }\n", ''],
     // The version gate.
-    ['any contract version accepted', $file, 'if ($version !== self::CONTRACT_VERSION) {', 'if (false) {'],
+    ['any contract version accepted', $file, 'if ($version !== self::CONTRACT_VERSION && ! ($version === self::TOOL_CALL_CONTRACT_VERSION && ($step[\'type\'] ?? null) === RunStep::TOOL_CALL)) {', 'if (false) {'],
+    ['g282.4 accepted for non-tool steps', $file, '$version === self::TOOL_CALL_CONTRACT_VERSION && ($step[\'type\'] ?? null) === RunStep::TOOL_CALL', '$version === self::TOOL_CALL_CONTRACT_VERSION'],
     ['a missing version accepted', $file, "\$version = is_array(\$step) ? (\$step['contractVersion'] ?? null) : null;", "\$version = is_array(\$step) ? (\$step['contractVersion'] ?? self::CONTRACT_VERSION) : null;"],
     ['wrong version keeps streaming', $file, "this adapter reads \"'.self::CONTRACT_VERSION.'\"');\n\n                        return;", "this adapter reads \"'.self::CONTRACT_VERSION.'\"');\n\n                        continue;"],
     ['version reason names no version', $file, "(is_string(\$version) ? '\"'.\$version.'\"' : 'none')", "'a different one'"],
@@ -68,8 +69,16 @@ $mutations = [
 
     // Tools.
     ['tool.called loses its args', $file, "                    'args' => \$args,\n                    'startedAt'", "                    'args' => [],\n                    'startedAt'"],
-    ['tool.called loses startedAt', $file, "'startedAt' => \$step['startedAt'] ?? null,", "'startedAt' => null,"],
+    ['tool.called loses startedAt', $file, "'args' => \$args,\n                    'startedAt' => \$step['startedAt'] ?? null,", "'args' => \$args,\n                    'startedAt' => null,"],
     ['tool.called loses its name', $file, "                    'name' => self::str(\$step['name'] ?? ''),\n                    'args'", "                    'name' => 'tool',\n                    'args'"],
+    ['malformed calls become ordinary empty calls', $file, "if ((\$step['contractVersion'] ?? null) === self::TOOL_CALL_CONTRACT_VERSION && ((\$step['argumentsMalformed'] ?? null) === true || ! \$objectArgs)) {", 'if (false) {'],
+    ['malformed call args fabricated', $file, "'toolCallId' => \$id, 'name' => \$name, 'args' => null, 'argumentsMalformed' => true,", "'toolCallId' => \$id, 'name' => \$name, 'args' => [], 'argumentsMalformed' => true,"],
+    ['malformed call flag dropped', $file, "'toolCallId' => \$id, 'name' => \$name, 'args' => null, 'argumentsMalformed' => true,", "'toolCallId' => \$id, 'name' => \$name, 'args' => null, 'argumentsMalformed' => false,"],
+    ['unavailable arguments have no visible status', $file, "'text' => 'Arguments unavailable for tool call '.\$name.'.'", "'text' => ''"],
+    ['unavailable status becomes markup', $file, "'id' => 'status', 'kind' => 'text', 'format' => 'plain'", "'id' => 'status', 'kind' => 'text', 'format' => 'markdown'"],
+    ['unavailable results fabricate a core tool result', $file, "\$unavailable ? self::EXTENSION.'.tool-result' : 'tool.result'", "'tool.result'"],
+    ['unavailable calls can be approved as empty', $file, "if ((\$call['argumentsMalformed'] ?? null) === true) {", 'if (false) {'],
+    ['unusable argument shapes fabricated as objects', $file, "((\$step['argumentsMalformed'] ?? null) === true || ! \$objectArgs)", "(\$step['argumentsMalformed'] ?? null) === true"],
     ['refusal read as failure', $file, "'outcome' => \$refused ? 'refusal' : (\$ok ? 'ok' : 'failure'),", "'outcome' => \$ok ? 'ok' : 'failure',"],
     ['a refused ok is ok', $file, "\$ok = (\$step['ok'] ?? null) === true && ! \$refused;", "\$ok = (\$step['ok'] ?? null) === true;"],
     ['failure read as ok', $file, "\$ok = (\$step['ok'] ?? null) === true && ! \$refused;", "\$ok = ! \$refused;"],
@@ -169,17 +178,25 @@ $mutations = [
 
 $failed = [];
 $missing = [];
+$checkOnly = in_array('--check-targets', $argv, true);
 foreach ($mutations as [$name, $target, $search, $replace]) {
     $path = $root.'/'.$target;
     $original = (string) file_get_contents($path);
-    if (substr_count($original, $search) !== 1) {
-        echo "MISSING  {$name}: pattern found ".substr_count($original, $search)." times in {$target}\n";
+    // Match LF patterns on either checkout style, then restore original bytes.
+    $source = str_replace("\r\n", "\n", $original);
+    if (substr_count($source, $search) !== 1) {
+        echo "MISSING  {$name}: pattern found ".substr_count($source, $search)." times in {$target}\n";
         $missing[] = $name;
 
         continue;
     }
+    if ($checkOnly) {
+        echo "target   {$name}\n";
+
+        continue;
+    }
     try {
-        file_put_contents($path, str_replace($search, $replace, $original));
+        file_put_contents($path, str_replace($search, $replace, $source));
         $cmd = escapeshellarg(PHP_BINARY).' '.escapeshellarg($root.'/vendor/bin/pest').' --bail 2>&1';
         $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
         stream_get_contents($pipes[1]);
@@ -197,6 +214,12 @@ foreach ($mutations as [$name, $target, $search, $replace]) {
 }
 
 $total = count($mutations);
+if ($checkOnly) {
+    $matched = $total - count($missing);
+    echo "sabotage targets: {$matched}/{$total} matched, ".count($missing)." missing; no mutations executed\n";
+
+    exit($missing !== [] ? 2 : 0);
+}
 $caught = $total - count($failed) - count($missing);
 echo "sabotage: {$total} mutations, {$caught} caught, ".count($failed).' survived, '.count($missing)." missing\n";
 exit($missing !== [] ? 2 : ($failed !== [] ? 1 : 0));

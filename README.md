@@ -2,7 +2,7 @@
 
 The Laravel server for the Fancy agent chat (council change CC-fancy-0042), built
 on the Prism ecosystem. Each turn runs on a **Prism Harness** session
-(`FancyChat\Prism\HarnessBackend`: Harness's `g282.1` RunSteps, streamed approvals,
+(`FancyChat\Prism\HarnessBackend`: Harness's `g282.1` RunSteps and tool-call-only `g282.4`, streamed approvals,
 attachments), and the server keeps it as an append-only thread log with an atomic, gapless per-thread
 `seq`, SSE plus long-poll with resumable replay, the turn machine, staged writes,
 and decision endpoints that accept **human actors only**.
@@ -178,13 +178,15 @@ suite and the lab script turns through it). The package ships no scripted backen
 ### What it maps
 
 It reads Harness's tagged step stream, `Session::streamSteps()` (and
-`Session::streamDecision()` on resume), contract version **`g282.1`**:
+`Session::streamDecision()` on resume), base contract **`g282.1`** and
+**`g282.4` for tool calls only**:
 
 | Harness | Chat event |
 |---|---|
 | `thinking` steps | `thinking.started`, `thinking.delta` (`text`), `thinking.completed`. A block closes at the next non-thinking step, so a run may hold several, in order. |
 | `text` steps | `message.created` (an assistant message), `part.started` (a markdown text part), `part.delta` per delta, `part.completed` when the block closes. Text after a tool starts a new message, so it renders after the tool. |
 | `tool_call` | `tool.called` `{toolCallId, name, args, startedAt}` |
+| `g282.4` tool call with unavailable arguments | `x-fancy-chat-prism.tool-call-arguments-unavailable` with the call id, name, `args: null` and `argumentsMalformed: true`, plus a plain-text assistant status. No ordinary tool row or empty argument object is fabricated. |
 | `tool_result` | `tool.result` `{toolCallId, outcome, durationMs, durationExact, output, errorCode?}`. `outcome` is `refusal` when Harness says `refused`, else `ok` or `failure`. `output` is the result, or `error.message` (what the model was given). `durationExact` is `false` unless Harness says the duration is exact. |
 | `approval_request` | `approval.requested`, built from the tool call it gates (title, options, the arguments as a JSON preview), then the turn parks. |
 | `decision_recorded` | `x-fancy-chat-prism.decision-recorded` `{approvalId, verdict, reason, actor}` |
@@ -196,6 +198,15 @@ It reads Harness's tagged step stream, `Session::streamSteps()` (and
 Every mapped event carries the run lineage on the envelope and the step's own
 `{runId, turnId, seq, at}` in `data.harness`, so Harness's ordering survives into
 the chat log.
+
+The result of an unavailable-argument call is retained as
+`x-fancy-chat-prism.tool-result`, using the ordinary result fields, without an
+orphan core tool row. Existing clients show the plain-text status in snapshots
+and replay; the extension event retains the unavailable arguments explicitly.
+An approval request for such a call is refused as
+`harness.approval-arguments-unavailable`, rather than offering empty input for
+approval. Shared typed tool rows for this case are a separate client-contract
+follow-up.
 
 ### How a run's end settles the turn
 
@@ -220,7 +231,8 @@ park resumes the turn once it parks (fancy-chat-php's queue-and-resume).
 
 ### The version gate
 
-A step whose `contractVersion` is not `g282.1`, or that has none, fails the turn
+A step must use `g282.1`, except that a `tool_call` may use `g282.4`.
+Every other version/type combination, or a missing version, fails the turn
 loudly with reason `harness.contract-version: got "<version>", this adapter
 reads "g282.1"`. Nothing from that step, or after it, is rendered. An unknown
 step type within the version fails the same way (`harness.step-type: <type>`).

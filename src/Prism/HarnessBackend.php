@@ -29,13 +29,15 @@ use Prism\Harness\Sessions\Session;
 use Prism\Harness\Steps\RunStep;
 use Prism\Harness\Subagents\RunContext;
 use Prism\Prism\ValueObjects\ToolApprovalResponse;
+use stdClass;
 use Throwable;
 
 /**
  * fancy-chat-php's AgentBackend, run on a Prism Harness session.
  *
  * It reads Harness's tagged step stream (`Session::streamSteps()`, and
- * `Session::streamDecision()` on resume), contract `g282.1`, and yields the
+ * `Session::streamDecision()` on resume), base contract `g282.1` with `g282.4`
+ * accepted only for tool calls, and yields the
  * chat server's neutral events. Harness's own run events (`RunStarted`,
  * `RunResumed`, `RunFinished`, `RunFailed`) are Laravel events dispatched while
  * the stream runs; they are collected for the session being streamed and
@@ -54,8 +56,11 @@ final class HarnessBackend implements AgentBackend, SuggestsReplies
     public const string SUGGESTION_DATA_OPEN = '<conversation_data>';
 
     public const string SUGGESTION_DATA_CLOSE = '</conversation_data>';
-    /** The RunStep contract this adapter reads. Any other version fails the turn. */
+    /** The base RunStep contract. Other versions fail except the tool-call extension below. */
     public const string CONTRACT_VERSION = 'g282.1';
+
+    /** Harness0.27 uses this only for tool calls whose arguments are unavailable. */
+    public const string TOOL_CALL_CONTRACT_VERSION = 'g282.4';
 
     /** The extension namespace for events with no core chat type. */
     public const string EXTENSION = 'x-fancy-chat-prism';
@@ -444,7 +449,7 @@ final class HarnessBackend implements AgentBackend, SuggestsReplies
                     yield from $this->flushRuns($key);
                     $step = $raw instanceof RunStep ? $raw->toArray() : $raw;
                     $version = is_array($step) ? ($step['contractVersion'] ?? null) : null;
-                    if ($version !== self::CONTRACT_VERSION) {
+                    if ($version !== self::CONTRACT_VERSION && ! ($version === self::TOOL_CALL_CONTRACT_VERSION && ($step['type'] ?? null) === RunStep::TOOL_CALL)) {
                         yield from $this->closeAll($st);
                         yield self::fail('harness.contract-version: got '.(is_string($version) ? '"'.$version.'"' : 'none').', this adapter reads "'.self::CONTRACT_VERSION.'"');
 
@@ -522,6 +527,26 @@ final class HarnessBackend implements AgentBackend, SuggestsReplies
                 return true;
             case RunStep::TOOL_CALL:
                 $id = self::str($step['toolCallId'] ?? '');
+                $rawArgs = $step['args'] ?? null;
+                $objectArgs = $rawArgs instanceof stdClass || (is_array($rawArgs) && ($rawArgs === [] || ! array_is_list($rawArgs)));
+                if (($step['contractVersion'] ?? null) === self::TOOL_CALL_CONTRACT_VERSION && (($step['argumentsMalformed'] ?? null) === true || ! $objectArgs)) {
+                    // The v1 chat tool row requires an argument object. Keep the
+                    // unavailable call in the extension log and show plain text,
+                    // never invent {} or a row that a replay would normalise to it.
+                    $name = self::str($step['name'] ?? '');
+                    $st['calls'][$id] = ['name' => $name, 'args' => null, 'argumentsMalformed' => true];
+                    yield self::event($step, self::EXTENSION.'.tool-call-arguments-unavailable', [
+                        'toolCallId' => $id, 'name' => $name, 'args' => null, 'argumentsMalformed' => true,
+                        'startedAt' => $step['startedAt'] ?? null,
+                    ]);
+                    yield self::event($step, 'message.created', ['message' => [
+                        'id' => 'msg_'.self::str($step['runId'] ?? '').'_'.(int) ($step['seq'] ?? 0).'_arguments_unavailable',
+                        'role' => 'assistant',
+                        'parts' => [['id' => 'status', 'kind' => 'text', 'format' => 'plain', 'text' => 'Arguments unavailable for tool call '.$name.'.']],
+                    ]]);
+
+                    return true;
+                }
                 $args = self::plain($step['args'] ?? []);
                 $st['calls'][$id] = ['name' => self::str($step['name'] ?? ''), 'args' => $args];
                 yield self::event($step, 'tool.called', [
@@ -548,12 +573,19 @@ final class HarnessBackend implements AgentBackend, SuggestsReplies
                 if (! $ok) {
                     $data['errorCode'] = self::str($error['code'] ?? '');
                 }
-                yield self::event($step, 'tool.result', $data);
+                $unavailable = ($st['calls'][$data['toolCallId']]['argumentsMalformed'] ?? null) === true;
+                yield self::event($step, $unavailable ? self::EXTENSION.'.tool-result' : 'tool.result', $data);
 
                 return true;
             case RunStep::APPROVAL_REQUEST:
                 $toolCallId = is_string($step['toolCallId'] ?? null) ? $step['toolCallId'] : null;
                 $call = $toolCallId !== null ? ($st['calls'][$toolCallId] ?? null) : null;
+                if (($call['argumentsMalformed'] ?? null) === true) {
+                    // A malformed call cannot become an approvable empty call.
+                    yield self::fail('harness.approval-arguments-unavailable');
+
+                    return false;
+                }
                 $request = [
                     'approvalId' => self::str($step['approvalId'] ?? ''),
                     'toolCallId' => $toolCallId,

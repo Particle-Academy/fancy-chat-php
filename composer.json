@@ -1,6 +1,6 @@
 {
     "name": "particle-academy/fancy-chat-php",
-    "description": "Laravel agent chat on Prism Harness: runs each turn on a Harness session (RunStep contract g282.1, streamed approvals, attachments) and serves it as an append-only thread log with an atomic, gapless seq, SSE plus long-poll with resumable replay, the turn machine, staged writes and decision endpoints that accept human actors only. Optional knowledge explorer on prism-graph. Twin of @particle-academy/fancy-chat-js.",
+    "description": "Laravel agent chat on Prism Harness: runs each turn on a Harness session (RunStep g282.1 plus tool-call-only g282.4, streamed approvals, attachments) and serves it as an append-only thread log with an atomic, gapless seq, SSE plus long-poll with resumable replay, the turn machine, staged writes and decision endpoints that accept human actors only. Optional knowledge explorer on prism-graph. Twin of @particle-academy/fancy-chat-js.",
     "type": "library",
     "license": "MIT",
     "keywords": [
