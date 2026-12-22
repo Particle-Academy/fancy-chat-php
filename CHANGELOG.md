@@ -57,6 +57,9 @@ version number is not a stability promise until 1.0; read the entry.
   stop is confirmed, what the run still emits is discarded; a run whose turn was reaped is
   let go. A thread already stuck in `cancelling` is ended by `fancy-chat:reap`. **What to
   do:** nothing.
+- **A line break at the end of a thread id is refused** (`thread.id`, 422), as any other
+  character outside the allowed set. Event types, part kinds and timestamps are read the
+  same way, as fancy-chat-js reads them. **What to do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 

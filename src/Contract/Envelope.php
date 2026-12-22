@@ -26,9 +26,9 @@ final class Envelope
         'suggestions.updated',
     ];
 
-    private const string EXTENSION = '/^x-[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9._-]*$/';
+    private const string EXTENSION = '/^x-[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9._-]*$/D';
 
-    private const string TIMESTAMP = '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/';
+    private const string TIMESTAMP = '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/D';
 
     private const array ACTOR_KINDS = ['agent', 'human', 'system'];
 

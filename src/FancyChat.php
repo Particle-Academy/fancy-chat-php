@@ -46,7 +46,7 @@ final class FancyChat
     /** Approval states a human decision leads to (machines.json): what a resume carries. */
     private const array DECIDED_APPROVAL = ['approved', 'rejected', 'edited', 'applied', 'apply-failed'];
 
-    private const string THREAD_ID = '/^[A-Za-z0-9._:-]{1,128}$/';
+    private const string THREAD_ID = '/^[A-Za-z0-9._:-]{1,128}$/D';
 
     /** Event types a backend may never emit: they are the server's or the human's. */
     private const array BACKEND_FORBIDDEN = [

@@ -525,3 +525,26 @@ it('ends a turn that was stopped before its job began', function (): void {
     $turns = chat()->snapshot('t_1')['turns'];
     expect($runs)->toBe(0)->and($turns[0]['outcome'])->toBe('cancelled')->and($turns[1]['state'])->toBe('pending');
 });
+
+// ---------------------------------------------------------------- ids
+
+it('refuses a thread id with a line break at its end', function (): void {
+    chatApp();
+    $asked = [];
+    bindHost()->access(function (Request $request, string $threadId) use (&$asked): bool {
+        $asked[] = $threadId;
+
+        return true;
+    });
+    expect(http('GET', '/fancy-chat/threads/t_1%0A/snapshot', null, 'human:u_1')['status'])->toBe(422)
+        ->and(http('GET', '/fancy-chat/threads/t_1/snapshot', null, 'human:u_1')['status'])->toBe(200)
+        ->and($asked)->toBe(['t_1'])
+        ->and(fn () => chat()->append("t_1\n", ['type' => 'usage']))->toThrow(ChatException::class, 'thread.id');
+});
+
+it('reads a line break at the end of a type, kind or timestamp as JavaScript does', function (): void {
+    expect(\FancyChat\Contract\Envelope::isEventType('x-acme.note'))->toBeTrue()
+        ->and(\FancyChat\Contract\Envelope::isEventType("x-acme.note\n"))->toBeFalse()
+        ->and(\FancyChat\Contract\Envelope::isTimestamp("2026-01-01T00:00:00Z\n"))->toBeFalse()
+        ->and(\FancyChat\Contract\Parts::validate(['id' => 'p', 'kind' => "x-acme.note\n"], 'agent')['ok'])->toBeFalse();
+});

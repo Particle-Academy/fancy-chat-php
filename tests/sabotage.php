@@ -271,6 +271,10 @@ $mutations = [
     ['a turn stopped before its job stays open', 'src/FancyChat.php', "        if (\$turn['state'] === 'cancelling') {\n            // Stopped", "        if (false) {\n            // Stopped"],
     ['a turn is settled twice', 'src/FancyChat.php', "if (! \$this->turnIsSettled(\$threadId, \$turnId)) {", 'if (true) {'],
     ['a stopped turn publishes what it held', 'src/FancyChat.php', "foreach (\$ended === null ? \$this->heldHitl[\$turnId] ?? [] : [] as \$held) {", "foreach (\$this->heldHitl[\$turnId] ?? [] as \$held) {"],
+    ['a line break ends a thread id', 'src/FancyChat.php', "{1,128}\$/D'", "{1,128}\$/'"],
+    ['a line break ends an event type', 'src/Contract/Envelope.php', "[a-z0-9._-]*\$/D'", "[a-z0-9._-]*\$/'"],
+    ['a line break ends a timestamp', 'src/Contract/Envelope.php', "\\d{2}:\\d{2})\$/D'", "\\d{2}:\\d{2})\$/'"],
+    ['a line break ends a part kind', 'src/Contract/Parts.php', "[a-z0-9._-]*\$/D'", "[a-z0-9._-]*\$/'"],
 ];
 
 $failed = [];

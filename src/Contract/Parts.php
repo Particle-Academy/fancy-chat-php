@@ -22,7 +22,7 @@ final class Parts
     /** @var array{maxPartBytes: int, maxDepth: int, maxParts: int} */
     public const array DEFAULT_LIMITS = ['maxPartBytes' => 65536, 'maxDepth' => 3, 'maxParts' => 64];
 
-    private const string EXTENSION_KIND = '/^x-[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9._-]*$/';
+    private const string EXTENSION_KIND = '/^x-[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9._-]*$/D';
 
     private const string FENCE = '```';
 
