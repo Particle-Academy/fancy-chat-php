@@ -10,6 +10,40 @@ version number is not a stability promise until 1.0; read the entry.
 
 ## [0.6.0] - 2026-12-22
 
+### Upgrading from 0.5
+
+This release fixes security problems in approvals, stops and queued turns, so
+upgrade soon. In this order:
+
+1. Pause incoming chat requests and stop the queue workers.
+2. Update the package and run `php artisan migrate`. No job may be dispatched
+   before the migration has run.
+3. Check that every staged write your agent can propose has its writer registered.
+   Approving one without a writer now fails that write at once
+   (`apply.unregistered`).
+4. Schedule `fancy-chat:reap` if you have not. It ends abandoned turns and removes
+   expired tickets.
+5. Restart the workers and take requests again. Do not replay jobs queued before
+   the upgrade: they refuse with `queue.ticket-missing`, the reaper ends their
+   turns, and a person can retry them.
+6. An approval that 0.5 left pending on a turn that has ended answers
+   `approval.state` (409), and clients keep offering it before later ones. Clear it
+   by appending an `approval.withdrawn` event to its thread.
+7. Only with a thread store of your own: it keeps working. Implement the optional
+   `LocksThreads`, `ExecutionTickets` and `PendingExecutions` to get the same
+   guarantees as the built-in stores.
+
+### Added
+
+- Support the announced Prism Harness 0.27 `g282.4` contract for `tool_call`
+  steps only. Other steps still require `g282.1`; unknown versions still fail
+  the turn before rendering anything from that step.
+- Preserve a tool call with unavailable arguments as
+  `x-fancy-chat-prism.tool-call-arguments-unavailable`, with its call id, name,
+  `args: null` and `argumentsMalformed: true`. Its result stays in the same
+  extension namespace. A plain-text message says that arguments are unavailable,
+  so existing clients show the status without needing a new core wire shape.
+
 ### Fixed
 
 - A cancelled resume that is still queued, and a truncated message whose job
@@ -107,7 +141,8 @@ version number is not a stability promise until 1.0; read the entry.
   repeated id: give each its own.
 - **An approval can no longer be decided once the reaper ended its turn.** With
   `reaper.include_parked` on, the reaper now withdraws the turn's pending approvals, and
-  one an older version left pending answers `approval.state` (409). **What to do:** nothing.
+  one an older version left pending answers `approval.state` (409). **What to do:** clear
+  leftovers as in step 6 of "Upgrading from 0.5".
 - **A value JSON cannot hold no longer passes the size limits.** A number too large to
   represent, or text that is not UTF-8, is refused: `part.shape` or `event.data` (422) for
   a request, a recorded refusal for a backend's event, whose turn now goes on where it
@@ -154,22 +189,6 @@ version number is not a stability promise until 1.0; read the entry.
 - **With `edit_resend.policy` set to `truncate` and a backend that cannot stop, the turn
   that was cut off ends when its run does.** It stayed `cancelling`, and the edited message
   waited behind it. **What to do:** nothing.
-
-## [0.6.0] - 2026-12-19
-
-### Added
-
-- Support the announced Prism Harness 0.27 `g282.4` contract for `tool_call`
-  steps only. Other steps still require `g282.1`; unknown versions still fail
-  the turn before rendering anything from that step.
-- Preserve a tool call with unavailable arguments as
-  `x-fancy-chat-prism.tool-call-arguments-unavailable`, with its call id, name,
-  `args: null` and `argumentsMalformed: true`. Its result stays in the same
-  extension namespace. A plain-text message says that arguments are unavailable,
-  so existing clients show the status without needing a new core wire shape.
-
-### Fixed
-
 - Never turn an unavailable argument value into an empty object, an ordinary
   tool row, or an approvable empty call. Snapshots and event replay preserve the
   distinction. Valid `g282.1` calls, including real empty argument objects, are
