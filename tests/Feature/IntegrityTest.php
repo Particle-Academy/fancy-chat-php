@@ -509,6 +509,46 @@ it('ends a parked turn on a stop, and reports whatever the backend answers', fun
         ->and($state['turns'][1]['outcome'])->toBe('completed')->and($state['illegal'])->toBe(0);
 })->with(['ok', 'uncertain', 'not-running', 'no-turn', 'refused']);
 
+it('says nothing about an approval a stopped run had raised but not parked on', function (): void {
+    chatApp();
+    bindHost()->backend(new ScriptedBackend(function (): iterable {
+        yield ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo()]]];
+        expect(stop())->toBe('ok');
+        yield said('late');
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    $events = chat()->store()->after('t_1', 0, 100);
+    expect(end($events)['type'])->toBe('turn.settled')->and(chat()->snapshot('t_1')['approvals'])->toBe([]);
+});
+
+it('settles a turn once when its run ends while the stop is being confirmed', function (): void {
+    chatApp();
+    \Illuminate\Support\Facades\Queue::fake();
+    bindHost()->backend(new class implements \FancyChat\Backend\AgentBackend
+    {
+        public function start(TurnInput $input): iterable
+        {
+            return [];
+        }
+
+        public function cancel(string $threadId, string $turnId, string $mode, int $confirmWaitMs): string
+        {
+            chat()->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'cancelled']]);
+
+            return 'ok';
+        }
+
+        public function capabilities(): array
+        {
+            return CAN_CANCEL;
+        }
+    });
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    expect(stop())->toBe('ok');
+    $settled = array_filter(chat()->store()->after('t_1', 0, 100), fn (array $e): bool => $e['type'] === 'turn.settled');
+    expect(count($settled))->toBe(1)->and(chat()->snapshot('t_1')['illegal'])->toBe(0);
+});
+
 it('ends a turn that was stopped before its job began', function (): void {
     chatApp();
     Illuminate\Support\Facades\Queue::fake();
@@ -654,3 +694,16 @@ it('ends a truncated turn whose backend cannot stop, once its run ends', functio
     http('POST', '/fancy-chat/threads/t_1/messages', textMessage('A'), 'human:u_1');
     expect($seen)->toBe(['A', 'A2'])->and(array_column(chat()->snapshot('t_1')['turns'], 'outcome'))->toBe(['cancelled', 'completed']);
 });
+
+it('refuses an approval or question id its own thread already used', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store]);
+    bindHost();
+    $approval = ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap', 'title' => 'T', 'options' => [['id' => 'y', 'kind' => 'allow-once', 'label' => 'Y']]]]];
+    $question = ['type' => 'question.asked', 'data' => ['question' => ['questionId' => 'q', 'prompt' => 'T', 'fields' => [['id' => 'f', 'type' => 'text', 'required' => true]]]]];
+    foreach (['approval' => $approval, 'question' => $question] as $kind => $event) {
+        chat()->append('t_1', $event);
+        $last = chat()->store()->lastSeq('t_1');
+        expect(fn () => chat()->append('t_1', $event))->toThrow(ChatException::class, $kind.'.duplicate')
+            ->and(chat()->store()->lastSeq('t_1'))->toBe($last);
+    }
+})->with('stores');
