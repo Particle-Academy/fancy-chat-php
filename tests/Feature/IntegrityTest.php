@@ -313,3 +313,25 @@ it('passes over a queued message the host retracted, or an older version left qu
     http('POST', '/fancy-chat/threads/t_1/messages', textMessage('A'), 'human:u_1');
     expect($seen)->toBe(['A', 'C'])->and(chat()->snapshot('t_1')['messages'][1]['delivery'])->toBe('dropped');
 });
+
+// ---------------------------------------------------------------- one id, one meaning
+
+it('refuses an approval that uses one option id twice', function (): void {
+    chatApp();
+    bindHost();
+    $options = [['id' => 'x', 'kind' => 'reject-once', 'label' => 'No'], ['id' => 'x', 'kind' => 'allow-once', 'label' => 'Yes']];
+    expect(fn () => chat()->append('t_1', ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'options' => $options]]]))
+        ->toThrow(ChatException::class, 'approval.record');
+    expect(chat()->store()->locate('ap_1'))->toBeNull();
+});
+
+it('takes no decision by an option id an older version let stand for two', function (): void {
+    chatApp();
+    bindHost();
+    $options = [['id' => 'x', 'kind' => 'reject-once', 'label' => 'No'], ['id' => 'x', 'kind' => 'allow-once', 'label' => 'Yes'], ['id' => 'no', 'kind' => 'reject-once', 'label' => 'No']];
+    chat()->store()->append('t_1', ['v' => 1, 'threadId' => 't_1', 'at' => '2026-01-01T00:00:00.000Z', 'type' => 'approval.requested', 'actor' => ['kind' => 'agent', 'id' => 'a'],
+        'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'summary' => '', 'preview' => [], 'options' => $options, 'turnId' => null, 'runId' => null, 'state' => 'pending']]], 1);
+    chat()->store()->index('ap_1', 't_1', 'approval', 'pending');
+    expect(decide('ap_1', 'x'))->toBe([422, 'approval.option'])->and(chat()->snapshot('t_1')['approvals'][0]['state'])->toBe('pending')
+        ->and(decide('ap_1', 'no'))->toBe([200, null]);
+});

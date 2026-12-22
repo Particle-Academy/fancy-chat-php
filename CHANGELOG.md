@@ -33,6 +33,11 @@ version number is not a stability promise until 1.0; read the entry.
   agent.** It becomes `dropped` and gives up its place in the queue, under both
   `edit_resend` policies. Messages an older version left queued are dropped when their
   turn comes. **What to do:** nothing.
+- **BREAKING: an approval may not use one option id twice.** A decision names an option by
+  its id alone, so a repeated id did not say what the person chose. Such an approval is
+  refused with `approval.record` (422), and one already waiting takes no decision by that id
+  (`approval.option`). **What to do:** nothing, unless you build `options` yourself with a
+  repeated id: give each its own.
 
 ## [0.6.0] - 2026-12-19
 

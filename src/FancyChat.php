@@ -1403,6 +1403,11 @@ final class FancyChat
                 return [null, 'approval.record'];
             }
         }
+        // One id, one meaning: a decision names an option by its id alone.
+        $optionIds = array_column($a['options'], 'id');
+        if (count(array_unique($optionIds)) !== count($optionIds)) {
+            return [null, 'approval.record'];
+        }
         if (($a['expiresAt'] ?? null) !== null && self::timestampMs($a['expiresAt']) === null) {
             return [null, 'approval.record'];
         }
@@ -1497,12 +1502,8 @@ final class FancyChat
 
             throw new ChatException('approval.expired', 409);
         }
-        $option = null;
-        foreach ($record['options'] as $o) {
-            if (($o['id'] ?? null) === ($body['optionId'] ?? null)) {
-                $option = $o;
-            }
-        }
+        $matches = array_values(array_filter($record['options'], fn (array $o): bool => ($o['id'] ?? null) === ($body['optionId'] ?? null)));
+        $option = count($matches) === 1 ? $matches[0] : null;
         $decision = $option === null ? null : Machines::optionTone((string) $option['kind'])['decision'];
         if ($decision === null) {
             throw new ChatException('approval.option', 422);

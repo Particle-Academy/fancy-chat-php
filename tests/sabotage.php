@@ -255,6 +255,8 @@ $mutations = [
     ['a retracted message still delivered', 'src/FancyChat.php', "(\$m['superseded'] || \$m['retracted'])", "\$m['superseded']"],
     ['a replaced message keeps its place in the queue', 'src/FancyChat.php', "            \$this->dropWithdrawn(\$threadId);\n            \$this->append(\$threadId, ['type' => 'delivery.changed'", "            \$this->append(\$threadId, ['type' => 'delivery.changed'"],
     ['the queue delivers what was withdrawn meanwhile', 'src/FancyChat.php', "        \$this->dropWithdrawn(\$threadId);\n        \$state", "        \$state"],
+    ['two options with one id', 'src/FancyChat.php', "if (count(array_unique(\$optionIds)) !== count(\$optionIds)) {", 'if (false) {'],
+    ['an ambiguous option decides', 'src/FancyChat.php', "count(\$matches) === 1 ? \$matches[0] : null", "\$matches === [] ? null : \$matches[count(\$matches) - 1]"],
 ];
 
 $failed = [];
