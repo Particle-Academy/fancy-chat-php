@@ -238,6 +238,17 @@ $mutations = [
     ['deep events stored', 'src/FancyChat.php', 'if ($bytes === null) {', 'if (false) {'],
     ['a stored event as deep as before unreadable', 'src/Contract/Json.php', 'READ_DEPTH = 1024', 'READ_DEPTH = 512'],
     ['write depth leaves no room for the snapshot', 'src/Contract/Json.php', 'MAX_DEPTH = 500', 'MAX_DEPTH = 512'],
+    ['a decision after the deadline', 'src/FancyChat.php', 'if ($this->isPastDeadline($record)) {', 'if (false) {'],
+    ['the deadline itself is still in time', 'src/FancyChat.php', '$deadline !== null && $this->now() >= $deadline', '$deadline !== null && $this->now() > $deadline'],
+    ['a deadline that is no timestamp accepted', 'src/FancyChat.php', 'if (($a[\'expiresAt\'] ?? null) !== null && self::timestampMs($a[\'expiresAt\']) === null) {', 'if (false) {'],
+    ['a message queues behind an expired approval', 'src/FancyChat.php', 'if ($this->expireApprovals($threadId) > 0) {', 'if (false) {'],
+    ['the reaper leaves expired approvals', 'src/FancyChat.php', '            $count += $this->expireApprovals($threadId);
+', ''],
+    ['an expired turn keeps its other approvals', 'src/FancyChat.php', '            $this->withdrawApprovals($threadId, $turn[\'turnId\'], $state);
+            $this->append($threadId, [\'type\' => \'turn.settled\', \'turnId\' => $turn[\'turnId\'], \'data\' => [\'turnId\' => $turn[\'turnId\'], \'action\' => \'reap\', \'reason\' => \'approval.expired\']]);', '            $this->append($threadId, [\'type\' => \'turn.settled\', \'turnId\' => $turn[\'turnId\'], \'data\' => [\'turnId\' => $turn[\'turnId\'], \'action\' => \'reap\', \'reason\' => \'approval.expired\']]);'],
+    ['nothing starts after an approval expired', 'src/FancyChat.php', '        if ($count > 0) {
+            $this->dequeueNext($threadId);', '        if (false) {
+            $this->dequeueNext($threadId);'],
 ];
 
 $failed = [];

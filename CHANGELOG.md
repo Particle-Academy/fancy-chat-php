@@ -16,6 +16,13 @@ version number is not a stability promise until 1.0; read the entry.
   nothing to run. New events and parts may nest at most 500 levels: a message is refused
   with `part.shape` or `event.data` (422), and a backend's event is refused like any other
   invalid one. **What to do:** nothing.
+- **BREAKING: an approval's `expiresAt` is enforced.** It was stored and shown, and a
+  decision after it was still taken. Now `approval.expired` (409) is the answer, the
+  approval becomes `expired`, and a turn parked on it ends as failed with the reason
+  `approval.expired` so the next message can start. The next message, or
+  `fancy-chat:reap`, does the same when nobody clicks. A deadline that is not an ISO 8601
+  timestamp with a zone is refused (`approval.record`). **What to do:** nothing, unless you
+  set `expiresAt` and count on late decisions: then set a later one, or leave it out.
 
 ## [0.6.0] - 2026-12-19
 

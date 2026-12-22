@@ -93,3 +93,108 @@ it('reads a thread again that already holds the deepest event an older version s
     $read();
     expect(chat()->snapshot('t_1')['turns'][0]['outcome'])->toBe('completed');
 })->with([503, 504, 505]);
+
+// ---------------------------------------------------------------- approvals
+
+/** A backend that raises these approvals and parks, then says "Done." on a resume. @param  list<array<string, mixed>>  $approvals */
+function asking(array $approvals, array &$inputs = []): ScriptedBackend
+{
+    return new ScriptedBackend(function (TurnInput $input) use ($approvals, &$inputs): iterable {
+        $inputs[] = $input;
+        if ($input->kind === 'resume' || count($inputs) > 1) {
+            yield ['type' => 'message.created', 'data' => ['message' => ['id' => 'done_'.count($inputs), 'role' => 'assistant', 'parts' => textMessage('Done.')['parts']]]];
+
+            return;
+        }
+        foreach ($approvals as $approval) {
+            yield ['type' => 'approval.requested', 'data' => ['approval' => $approval + ['title' => 'Send it?', 'options' => yesNo()]]];
+        }
+        yield ['type' => 'turn.transition', 'data' => ['action' => 'park']];
+    });
+}
+
+/** @return list<array<string, string>> */
+function yesNo(): array
+{
+    return [['id' => 'yes', 'kind' => 'allow-once', 'label' => 'Yes'], ['id' => 'no', 'kind' => 'reject-once', 'label' => 'No']];
+}
+
+function decide(string $approvalId, string $optionId): array
+{
+    $got = http('POST', "/fancy-chat/approvals/{$approvalId}/decision", ['optionId' => $optionId], 'human:u_1');
+
+    return [$got['status'], $got['body']['error'] ?? null];
+}
+
+/** The clock starts at 09:46:40; this is one minute later. */
+const SOON = '2025-11-15T09:47:40.000Z';
+
+it('takes a decision until the deadline and none after it', function (string $store): void {
+    foreach ([59_999 => [200, null], 60_000 => [409, 'approval.expired']] as $wait => $expected) {
+        chatApp(['fancy-chat.store' => $store]);
+        $write = new CountingWrite;
+        $inputs = [];
+        bindHost()->backend(asking([['approvalId' => 'ap_1', 'expiresAt' => SOON, 'stagedWrite' => 'w'], ['approvalId' => 'ap_2']], $inputs))->stagedWrite('w', $write);
+        http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+        http('POST', '/fancy-chat/threads/t_1/messages', textMessage('next'), 'human:u_1');
+        tick($wait);
+        expect(decide('ap_1', 'yes'))->toBe($expected);
+        $state = chat()->snapshot('t_1');
+        if ($wait === 59_999) {
+            expect(count($write->applied))->toBe(1)->and($state['turns'][0]['state'])->toBe('awaiting-human');
+
+            continue;
+        }
+        // The turn cannot go on without it: it ends, takes its other requests with it, and the queue moves.
+        expect($write->applied)->toBe([])
+            ->and(array_column($state['approvals'], 'state'))->toBe(['expired', 'withdrawn'])
+            ->and($state['turns'][0])->toMatchArray(['state' => 'settled', 'outcome' => 'failed', 'reason' => 'approval.expired'])
+            ->and($state['turns'][1]['outcome'])->toBe('completed')
+            ->and($state['illegal'])->toBe(0)
+            ->and(count($inputs))->toBe(2)
+            ->and(decide('ap_1', 'yes'))->toBe([409, 'approval.state']);
+    }
+})->with('stores');
+
+it('refuses a phrase typed too late, and never gives it to the agent', function (): void {
+    chatApp(['fancy-chat.typed_approval' => ['enabled' => true, 'locale' => 'en', 'phrases' => ['en' => ['approve' => ['ok'], 'reject' => ['no']]]]]);
+    $inputs = [];
+    bindHost()->backend(asking([['approvalId' => 'ap_1', 'expiresAt' => SOON]], $inputs));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    tick(60_000);
+    $late = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('ok'), 'human:u_1');
+    expect([$late['status'], $late['body']])->toBe([409, ['error' => 'approval.expired']])->and(count($inputs))->toBe(1)
+        ->and(chat()->snapshot('t_1')['messages'][1]['delivery'])->toBe('dropped');
+});
+
+it('starts a message sent after the deadline instead of queueing it for good', function (): void {
+    chatApp();
+    $inputs = [];
+    bindHost()->backend(asking([['approvalId' => 'ap_1', 'expiresAt' => SOON]], $inputs));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    tick(60_000);
+    expect(http('POST', '/fancy-chat/threads/t_1/messages', textMessage('never mind'), 'human:u_1')['body']['delivery'])->toBe('sent')
+        ->and(chat()->snapshot('t_1')['approvals'][0]['state'])->toBe('expired')
+        ->and(count($inputs))->toBe(2);
+});
+
+it('the reaper ends a parked turn whose approval expired, and only that', function (): void {
+    chatApp(['fancy-chat.reaper.timeout_ms' => 60_000]);
+    foreach (['t_1' => ['expiresAt' => SOON], 't_2' => [], 't_3' => ['expiresAt' => '2025-11-16T00:00:00Z'], 't_4' => ['expiresAt' => null]] as $thread => $extra) {
+        $inputs = [];
+        bindHost()->backend(asking([['approvalId' => 'ap_'.$thread] + $extra], $inputs));
+        http('POST', "/fancy-chat/threads/{$thread}/messages", textMessage('go'), 'human:u_1');
+    }
+    tick(60_000);
+    expect(chat()->reap())->toBe(1);
+    $states = array_map(fn (string $t): string => chat()->snapshot($t)['approvals'][0]['state'], ['t_1', 't_2', 't_3', 't_4']);
+    expect($states)->toBe(['expired', 'pending', 'pending', 'pending'])
+        ->and(chat()->snapshot('t_1')['turns'][0]['reason'])->toBe('approval.expired');
+});
+
+it('refuses an approval whose deadline is no timestamp', function (mixed $deadline): void {
+    chatApp();
+    bindHost();
+    $approval = ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo(), 'expiresAt' => $deadline];
+    expect(fn () => chat()->append('t_1', ['type' => 'approval.requested', 'data' => ['approval' => $approval]]))->toThrow(ChatException::class, 'approval.record');
+})->with(['tomorrow', '', '2025-02-30T25:00:00Z', 5]);

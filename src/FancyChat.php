@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FancyChat;
 
 use Closure;
+use DateTimeImmutable;
 use FancyChat\Backend\AgentBackend;
 use FancyChat\Backend\CancelOutcome;
 use FancyChat\Backend\SuggestionRequest;
@@ -618,6 +619,10 @@ final class FancyChat
             if ($typed !== null) {
                 return $typed;
             }
+        }
+
+        if ($this->expireApprovals($threadId) > 0) {
+            $state = $this->snapshot($threadId);
         }
 
         $messageId = 'm_'.bin2hex(random_bytes(8));
@@ -1349,6 +1354,9 @@ final class FancyChat
                 return [null, 'approval.record'];
             }
         }
+        if (($a['expiresAt'] ?? null) !== null && self::timestampMs($a['expiresAt']) === null) {
+            return [null, 'approval.record'];
+        }
         if ($this->store->locate($a['approvalId']) !== null) {
             return [null, 'approval.duplicate'];
         }
@@ -1424,6 +1432,11 @@ final class FancyChat
         if ($record['state'] !== 'pending') {
             throw new ChatException('approval.state', 409);
         }
+        if ($this->isPastDeadline($record)) {
+            $this->expireApprovals($threadId);
+
+            throw new ChatException('approval.expired', 409);
+        }
         $option = null;
         foreach ($record['options'] as $o) {
             if (($o['id'] ?? null) === ($body['optionId'] ?? null)) {
@@ -1460,6 +1473,68 @@ final class FancyChat
         $this->resumeIfReady($threadId, $record['turnId'] ?? null, $final, null);
 
         return ['approval' => $final, 'seq' => $this->store->lastSeq($threadId)];
+    }
+
+    private static function timestampMs(mixed $value): ?int
+    {
+        if (! Envelope::isTimestamp($value)) {
+            return null;
+        }
+        try {
+            return (int) (new DateTimeImmutable($value))->format('Uv');
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** @param  array<string, mixed>  $approval */
+    private function isPastDeadline(array $approval): bool
+    {
+        $deadline = self::timestampMs($approval['expiresAt'] ?? null);
+
+        return $deadline !== null && $this->now() >= $deadline;
+    }
+
+    /**
+     * Expires the thread's pending approvals whose `expiresAt` has passed. A turn
+     * parked on one cannot go on, so it ends (failed, `approval.expired`), its other
+     * approvals are withdrawn, and the next queued message starts.
+     *
+     * @return int turns ended
+     */
+    private function expireApprovals(string $threadId): int
+    {
+        foreach ($this->snapshot($threadId)['approvals'] as $a) {
+            if ($a['state'] === 'pending' && $this->isPastDeadline($a) && $this->store->claim($a['approvalId'], 'pending', 'expired')) {
+                $this->append($threadId, ['type' => 'approval.withdrawn', 'turnId' => $a['turnId'] ?? null, 'data' => ['approvalId' => $a['approvalId'], 'expired' => true]]);
+            }
+        }
+        $count = 0;
+        $state = $this->snapshot($threadId);
+        foreach ($state['turns'] as $turn) {
+            $approvals = array_filter($state['approvals'], fn (array $a): bool => ($a['turnId'] ?? null) === $turn['turnId']);
+            if ($turn['state'] !== 'awaiting-human' || ! in_array('expired', array_column($approvals, 'state'), true)) {
+                continue;
+            }
+            $this->withdrawApprovals($threadId, $turn['turnId'], $state);
+            $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turn['turnId'], 'data' => ['turnId' => $turn['turnId'], 'action' => 'reap', 'reason' => 'approval.expired']]);
+            $count++;
+        }
+        if ($count > 0) {
+            $this->dequeueNext($threadId);
+        }
+
+        return $count;
+    }
+
+    /** @param  array<string, mixed>  $state */
+    private function withdrawApprovals(string $threadId, string $turnId, array $state): void
+    {
+        foreach ($state['approvals'] as $a) {
+            if (($a['turnId'] ?? null) === $turnId && $a['state'] === 'pending' && $this->store->claim($a['approvalId'], 'pending', 'withdrawn')) {
+                $this->append($threadId, ['type' => 'approval.withdrawn', 'turnId' => $turnId, 'data' => ['approvalId' => $a['approvalId']]]);
+            }
+        }
     }
 
     /**
@@ -1613,11 +1688,7 @@ final class FancyChat
         if ($turn['state'] !== 'cancelling') {
             $this->append($threadId, ['type' => 'turn.transition', 'turnId' => $turnId, 'actor' => $actor, 'data' => ['turnId' => $turnId, 'action' => 'cancel']]);
         }
-        foreach ($state['approvals'] as $a) {
-            if (($a['turnId'] ?? null) === $turnId && $a['state'] === 'pending' && $this->store->claim($a['approvalId'], 'pending', 'withdrawn')) {
-                $this->append($threadId, ['type' => 'approval.withdrawn', 'turnId' => $turnId, 'data' => ['approvalId' => $a['approvalId']]]);
-            }
-        }
+        $this->withdrawApprovals($threadId, $turnId, $state);
         $outcome = $this->backend->cancel($threadId, $turnId, $mode, (int) $this->cfg('cancel.confirm_wait_ms', 2000));
         if (! in_array($outcome, CancelOutcome::ALL, true)) {
             $outcome = CancelOutcome::UNCERTAIN;
@@ -1654,7 +1725,8 @@ final class FancyChat
 
     /**
      * Settles every turn whose thread has been silent for reaper.timeout_ms.
-     * Parked turns are left alone unless reaper.include_parked is on.
+     * Parked turns are left alone unless reaper.include_parked is on, or an
+     * approval they wait for has expired.
      */
     public function reap(): int
     {
@@ -1663,6 +1735,7 @@ final class FancyChat
         $includeParked = (bool) $this->cfg('reaper.include_parked', false);
         $count = 0;
         foreach ($this->store->staleThreads($this->now() - $timeout) as $threadId) {
+            $count += $this->expireApprovals($threadId);
             foreach ($this->snapshot($threadId)['turns'] as $turn) {
                 if ($turn['state'] === 'settled' || ($turn['state'] === 'awaiting-human' && ! $includeParked)) {
                     continue;
