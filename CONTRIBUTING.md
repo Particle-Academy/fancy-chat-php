@@ -136,8 +136,17 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
 
 - A store without `LocksThreads` still works, but simultaneous requests on one
   thread are then not serialised. The lock is tested on SQLite only.
-- An open question on a turn that was stopped or reaped stays open: the contract has
-  no event that withdraws a question.
+- An open question on an ended turn remains in v1 replay: the contract has no
+  question-withdrawn event. Its admission index is closed transactionally, the
+  answer endpoint refuses it, and server typed-approval selection skips it.
+- The reaper still enumerates and locks every stale thread. Settlement retires
+  its execution rows, so repeat reaps do not delete per settled turn. Bounded,
+  fair paging of stale threads is a later change; simply limiting the current
+  query would let old settled threads starve active stale threads.
+- Custom stores may implement the optional `PendingExecutions` interface to
+  identify unstarted queued resumes under the thread lock. Without it, a
+  `running` resume with unsupported cancellation settles when its job arrives,
+  its backend returns no-turn/not-running, or the scheduled reaper ends it.
 
 - The snapshot is a fold of the checkpoint plus retained events on every call.
   That is correct but O(retained events); a cached projection is a later

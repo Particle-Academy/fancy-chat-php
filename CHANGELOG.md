@@ -8,7 +8,26 @@ version number is not a stability promise until 1.0; read the entry.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Fixed
+
+- A cancelled resume that is still queued, and a truncated message whose job
+  has not started, settle without waiting for a backend run that does not
+  exist. Unsupported or throwing cancellation cannot strand the edited
+  message. A job arriving after a stop settles the cancellation and advances
+  the queue without entering the backend.
+- Settlement withdraws pending approvals and closes bound question admission
+  in the same thread transaction. Ended questions cannot be answered or block
+  typed approval of later work. The v1 replay still retains the original
+  question because its contract has no question-withdrawn event.
+- A turn waits for its approved staged writes to finish before resuming.
+  Success and failure release the wait; an uncertain or lost application stays
+  closed against repeated writes and is bounded by `reaper.timeout_ms` when
+  the reaper is scheduled, even with `reaper.include_parked` off.
+- The execution-ticket migration uses `fancy-chat.connection` in both
+  directions. Global execution expiry runs outside the dispatch thread lock,
+  avoiding cross-thread expiry locking while holding that thread on MySQL.
 
 - **0.6.0: reserve staged-write application before calling the host.** Overlapping
   public application calls cannot repeat a write already being applied by a

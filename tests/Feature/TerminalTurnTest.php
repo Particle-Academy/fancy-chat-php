@@ -38,7 +38,7 @@ it('refuses a pending approval bound to a terminal turn', function (string $stor
     chat()->append('terminal', ['type' => 'turn.transition', 'data' => ['turnId' => $turn, 'action' => 'start']]);
     chat()->append('terminal', ['type' => 'turn.settled', 'data' => ['turnId' => $turn, 'action' => $action]]);
     expect(http('POST', '/fancy-chat/approvals/terminal-ap/decision', ['optionId' => 'yes'], 'human:u_1')['status'])->toBe(409)
-        ->and($write->applied)->toBe([])->and(chat()->snapshot('terminal')['approvals'][0]['state'])->toBe('pending');
+        ->and($write->applied)->toBe([])->and(chat()->snapshot('terminal')['approvals'][0]['state'])->toBe('withdrawn');
     expect(array_filter(chat()->store()->after('terminal', 0, 100), fn (array $e): bool => $e['type'] === 'approval.decided'))->toBe([]);
 })->with('stores')->with(['finish', 'reap']);
 

@@ -11,7 +11,7 @@ use FancyChat\Contract\Projection;
  * In-process store, for tests, demos and single-process hosts. Not shared
  * between processes: use the database driver for queued turns.
  */
-final class MemoryThreadEventStore implements ExecutionTickets, LocksThreads, ThreadEventStore
+final class MemoryThreadEventStore implements ExecutionTickets, LocksThreads, PendingExecutions, ThreadEventStore
 {
     /** @var array<string, list<array<string, mixed>>> */
     private array $events = [];
@@ -119,6 +119,16 @@ final class MemoryThreadEventStore implements ExecutionTickets, LocksThreads, Th
                 unset($this->hitl[$id]);
             }
         }
+    }
+
+    public function executionIsWaiting(string $threadId, string $turnId): bool
+    {
+        foreach ($this->hitl as $row) {
+            if ($row['thread'] === $threadId && ($row['turn'] ?? null) === $turnId && $row['kind'] === 'run' && $row['state'] === 'waiting') {
+                return true;
+            }
+        }
+        return false;
     }
 
     public function expireExecutions(int $nowMs): void

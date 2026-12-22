@@ -101,7 +101,7 @@ $mutations = [
     ['apply without a human decision', 'src/FancyChat.php', "if (\$record === null || ! in_array(\$record['state'], ['approved', 'edited'], true) || ! Hitl::canDecide(\$record['decidedBy'] ?? null)) {", 'if ($record === null) {'],
     ['parked turn never resumes', 'src/FancyChat.php', "\$this->append(\$threadId, ['type' => 'turn.transition', 'turnId' => \$turnId, 'data' => ['turnId' => \$turnId, 'action' => 'resume']]);", ';'],
     ['answerer taken from the body', 'src/FancyChat.php', "'answeredBy' => \$actor,", "'answeredBy' => \$body['answeredBy'] ?? \$actor,"],
-    ['incomplete answer accepted', 'src/FancyChat.php', "\$check = Hitl::canSubmitAnswer(\$record, \$draft);\n        if (! \$check['ok']) {", "\$check = Hitl::canSubmitAnswer(\$record, \$draft);\n        if (false) {"],
+    ['incomplete answer accepted', 'src/FancyChat.php', "\$check = Hitl::canSubmitAnswer(\$record, \$draft);\n            if (! \$check['ok']) {", "\$check = Hitl::canSubmitAnswer(\$record, \$draft);\n            if (false) {"],
     ['stop keeps the parked approval', 'src/FancyChat.php', "\$this->append(\$threadId, ['type' => 'approval.withdrawn', 'turnId' => \$turnId, 'data' => ['approvalId' => \$a['approvalId']]]);", ';'],
     ['unsupported cancel attempted', 'src/FancyChat.php', "(\$this->backend->capabilities()['cancel'] ?? false) !== true", 'false'],
     ['confirm wait ignored', 'src/FancyChat.php', "(int) \$this->cfg('cancel.confirm_wait_ms', 2000)", '2000'],
@@ -109,7 +109,7 @@ $mutations = [
     ['anyone unsends', 'src/FancyChat.php', "throw new ChatException('message.author', 403);", ';'],
     ['unsend after delivery', 'src/FancyChat.php', "if (\$message['delivery'] !== 'queued') {\n            throw new ChatException('delivery.illegal', 409);", "if (false) {\n            throw new ChatException('delivery.illegal', 409);"],
     ['reaper one ms early', 'src/FancyChat.php', '$cutoff = $this->now() - $timeout;', '$cutoff = $this->now() - $timeout + 1;'],
-    ['reaper kills parked turns', 'src/FancyChat.php', "(\$turn['state'] === 'awaiting-human' && ! \$includeParked)", 'false'],
+    ['reaper kills parked turns', 'src/FancyChat.php', "(\$turn['state'] === 'awaiting-human' && ! \$includeParked && ! \$lostApply)", 'false'],
     ['poll wait unclamped', 'src/FancyChat.php', "min(\$waitMs, (int) \$this->cfg('poll.max_wait_ms', 30000))", '$waitMs'],
     ['sse never heartbeats', 'src/FancyChat.php', "\$write(\": heartbeat\\n\\n\");", ';'],
     ['sse ignores Last-Event-ID', 'src/Http/ChatController.php', "\$request->headers->get('Last-Event-ID') ?? \$request->query('after')", "\$request->query('after')"],
@@ -138,7 +138,7 @@ $mutations = [
     ['truncate never runs', 'src/FancyChat.php', "        if (\$supersedes !== null && \$policy === 'truncate') {\n            // Truncate first", "        if (false) {\n            // Truncate first"],
     ['truncate never retracts', 'src/FancyChat.php', "            \$this->truncateBranch(\$threadId, \$messageId);\n", "            ;\n"],
     ['truncate leaves the parked turn', 'src/FancyChat.php', "            \$this->cancelBranchTurns(\$threadId, \$supersededId);\n", "            ;\n"],
-    ['a parked branch turn is never settled', 'src/FancyChat.php', "\$settle = \$turn['state'] === 'awaiting-human';", '$settle = false;'],
+    ['a parked branch turn is never settled', 'src/FancyChat.php', "\$turn['idle'] || in_array(\$outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)", "in_array(\$outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)"],
     ['truncate queues behind the dead turn', 'src/FancyChat.php', "\$busy = \$this->activeTurn(\$state) !== null;", "\$busy = \$this->activeTurn(\$state) !== null || \$createdSeq !== null;"],
     ['branch turns include settled ones', 'src/Contract/Projection.php', "if (\$t['state'] !== 'settled' && isset(\$referenced[\$t['turnId']])) {", "if (isset(\$referenced[\$t['turnId']])) {"],
     ['branch turns ignore approvals', 'src/Contract/Projection.php', "if (isset(\$ids[\$a['approvalId']]) && is_string(\$a['turnId'] ?? null)) {", 'if (false) {'],
@@ -267,7 +267,7 @@ $mutations = [
     ['late events after a stop are kept', 'src/FancyChat.php', "                if (\$ended !== null) {\n", "                if (false) {\n"],
     ['a reaped run goes on', 'src/FancyChat.php', "if (\$ended === 'reap') {", 'if (false) {'],
     ['an interrupt ends as a stop', 'src/FancyChat.php', "\$this->store->claim('cancel:'.\$turnId, 'interrupt', 'done') ? 'interrupted' : 'cancelled'", "'cancelled'"],
-    ['a parked turn waits for the backend to confirm', 'src/FancyChat.php', '$outcome === CancelOutcome::OK || in_array($turn[\'state\'], [\'pending\', \'awaiting-human\'], true)', '$outcome === CancelOutcome::OK'],
+    ['a parked turn waits for the backend to confirm', 'src/FancyChat.php', "in_array(\$turn['state'], ['pending', 'awaiting-human'], true)", 'false'],
     ['a turn stopped before its job stays open', 'src/FancyChat.php', '[\'pending\', \'awaiting-human\']', '[\'awaiting-human\']'],
     ['a turn is settled twice', 'src/FancyChat.php', "if (! \$this->turnIsSettled(\$threadId, \$turnId)) {", 'if (true) {'],
     ['a stopped turn still reports what it held', 'src/FancyChat.php', "foreach (\$ended === null ? \$this->heldHitl[\$turnId] ?? [] : [] as \$held) {", "foreach (\$this->heldHitl[\$turnId] ?? [] as \$held) {"],
@@ -297,6 +297,28 @@ $mutations = [
             return;
         }', ''],
     ['parking id conflict leaves an orphan event', 'src/FancyChat.php', '$this->heldNudges !== null && $this->store instanceof LocksThreads', 'false'],
+    ['review: public-application-resume', 'src/FancyChat.php', '        $this->store->setHitlState($approvalId, $expected);
+        $this->resumeIfReady($threadId, $record[\'turnId\'] ?? null, $final, null);', '        $this->store->setHitlState($approvalId, $expected);'],
+    ['review: configured-migration', 'database/migrations/2026_12_22_000000_bound_fancy_chat_execution_tickets.php', 'Schema::connection(config(\'fancy-chat.connection\'))->table', 'Schema::table'],
+    ['review: queued-resume-idle', 'src/FancyChat.php', '($this->store instanceof PendingExecutions && $this->store->executionIsWaiting($threadId, $turn[\'turnId\']))', 'false'],
+    ['review: cancelling-job-arrival', 'src/FancyChat.php', 'if ($turn[\'state\'] === \'cancelling\') {
+                // No start()', 'if (false) {
+                // No start()'],
+    ['review: terminal-hitl-cleanup', 'src/FancyChat.php', '                    $this->withdrawApprovals($threadId, $event[\'data\'][\'turnId\'], $this->snapshot($threadId));', ''],
+    ['review: question-index-cleanup', 'src/FancyChat.php', '                $this->store->claim($question[\'questionId\'], \'open\', \'withdrawn\');', ''],
+    ['review: ended-hitl-selection', 'src/FancyChat.php', 'if ($turn === null || in_array($turn[\'state\'], [\'settled\', \'cancelling\'], true)) {
+                    continue;', 'if (false) {
+                    continue;'],
+    ['review: applying-resume-barrier', 'src/FancyChat.php', ' || $this->awaitsApplication($a)', ''],
+    ['review: lost-apply-reaper', 'src/FancyChat.php', ' && ! $lostApply)', ')'],
+    ['review: ended-apply-admission', 'src/FancyChat.php', 'if (is_string($record[\'turnId\'] ?? null) && ! $this->acceptsTurnEvents($threadId, $record[\'turnId\'])) {', 'if (false) {'],
+    ['review: publish-held-running', 'src/FancyChat.php', '            if (($turn[\'state\'] ?? null) !== \'running\') {
+                return null;
+            }
+            foreach ($prepared as $event)', '            if (false) {
+                return null;
+            }
+            foreach ($prepared as $event)'],
 ];
 
 $failed = [];

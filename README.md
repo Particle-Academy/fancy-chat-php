@@ -434,6 +434,20 @@ for an idle installation to collect abandoned tickets. Custom stores can impleme
 `FancyChat\Store\ExecutionTickets` to provide the same bounded lifecycle; otherwise
 their existing atomic claim behavior is retained without automatic row deletion.
 
+The built-in stores also implement the optional `PendingExecutions` observation:
+an unstarted queued resume can be stopped immediately without waiting for a
+backend that has not run. A running backend still discards output after a stop
+and settles when cancellation is confirmed, it returns, or the reaper ends it.
+Pending turn-bound approvals are withdrawn at settlement. Bound questions
+remain in v1 replay (which has no withdrawal event), but their answer admission
+closes and they cannot block typed approval of a later turn.
+
+A parked turn waits for its approved staged writes to finish before resuming.
+Failed writes release the wait. If a worker is lost or its outcome cannot be
+published, the application reservation stays closed: do not repeat the external
+write. The scheduled reaper ends that stale turn after `reaper.timeout_ms`, even
+when `reaper.include_parked` is off, and advances the next queued message.
+
 When upgrading to 0.6.0, stop queue workers, apply the new execution-ticket
 migration, then restart the workers. A pre-upgrade job without a ticket records
 `queue.ticket-missing` instead of running; let the reaper end its abandoned turn,

@@ -16,7 +16,7 @@ use Illuminate\Database\DatabaseManager;
  * database for SQLite) and then inserts the event; `(thread_id, seq)` is
  * unique, so two writers can never share a seq and none can skip one.
  */
-final class DatabaseThreadEventStore implements ExecutionTickets, LocksThreads, ThreadEventStore
+final class DatabaseThreadEventStore implements ExecutionTickets, LocksThreads, PendingExecutions, ThreadEventStore
 {
     public function __construct(private DatabaseManager $db, private ?string $connection = null) {}
 
@@ -134,6 +134,12 @@ final class DatabaseThreadEventStore implements ExecutionTickets, LocksThreads, 
             $query->where(fn ($q) => $q->where('kind', 'run')->where('turn_id', $turnId))
                 ->orWhere(fn ($q) => $q->where('kind', 'cancel')->where('hitl_id', 'cancel:'.$turnId));
         })->delete();
+    }
+
+    public function executionIsWaiting(string $threadId, string $turnId): bool
+    {
+        return $this->conn()->table('fancy_chat_hitl')->where('thread_id', $threadId)->where('turn_id', $turnId)
+            ->where('kind', 'run')->where('state', 'waiting')->exists();
     }
 
     public function expireExecutions(int $nowMs): void

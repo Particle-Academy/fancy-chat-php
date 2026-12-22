@@ -7,10 +7,11 @@ namespace FancyChat\Tests\Support;
 use Closure;
 use FancyChat\Store\ExecutionTickets;
 use FancyChat\Store\LocksThreads;
+use FancyChat\Store\PendingExecutions;
 use FancyChat\Store\ThreadEventStore;
 
 /** Transparent observer: the real store still owns its transactions and all state. */
-final class ObservedStore implements ExecutionTickets, LocksThreads, ThreadEventStore
+final class ObservedStore implements ExecutionTickets, LocksThreads, PendingExecutions, ThreadEventStore
 {
     public int $depth = 0;
     public array $trace = [];
@@ -157,5 +158,11 @@ final class ObservedStore implements ExecutionTickets, LocksThreads, ThreadEvent
     {
         $this->trace[] = ['method' => 'expireExecutions', 'depth' => $this->depth, 'args' => [$nowMs]];
         $this->inner->expireExecutions($nowMs);
+    }
+
+    public function executionIsWaiting(string $threadId, string $turnId): bool
+    {
+        $this->trace[] = ['method' => 'executionIsWaiting', 'depth' => $this->depth, 'args' => [$threadId, $turnId]];
+        return $this->inner instanceof PendingExecutions && $this->inner->executionIsWaiting($threadId, $turnId);
     }
 }
