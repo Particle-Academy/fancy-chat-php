@@ -38,6 +38,9 @@ version number is not a stability promise until 1.0; read the entry.
   refused with `approval.record` (422), and one already waiting takes no decision by that id
   (`approval.option`). **What to do:** nothing, unless you build `options` yourself with a
   repeated id: give each its own.
+- **An approval can no longer be decided once the reaper ended its turn.** With
+  `reaper.include_parked` on, the reaper now withdraws the turn's pending approvals, and
+  one an older version left pending answers `approval.state` (409). **What to do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 

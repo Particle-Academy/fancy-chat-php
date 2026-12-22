@@ -1493,8 +1493,11 @@ final class FancyChat
         $this->requireHuman($actor);
         $threadId = $this->store->locate($approvalId) ?? throw new ChatException('approval.unknown', 404);
         $this->authorize($request, $threadId, 'decide');
-        $record = $this->findRecord($this->snapshot($threadId), 'approvals', 'approvalId', $approvalId) ?? throw new ChatException('approval.unknown', 404);
-        if ($record['state'] !== 'pending') {
+        $state = $this->snapshot($threadId);
+        $record = $this->findRecord($state, 'approvals', 'approvalId', $approvalId) ?? throw new ChatException('approval.unknown', 404);
+        $turn = is_string($record['turnId'] ?? null) ? $this->findRecord($state, 'turns', 'turnId', $record['turnId']) : null;
+        // `stalled`: the reaper ended the turn. Older versions left its approvals pending.
+        if ($record['state'] !== 'pending' || ($turn !== null && $turn['state'] === 'settled' && $turn['reason'] === 'stalled')) {
             throw new ChatException('approval.state', 409);
         }
         if ($this->isPastDeadline($record)) {
@@ -1797,10 +1800,13 @@ final class FancyChat
         $count = 0;
         foreach ($this->store->staleThreads($this->now() - $timeout) as $threadId) {
             $count += $this->expireApprovals($threadId);
-            foreach ($this->snapshot($threadId)['turns'] as $turn) {
+            $state = $this->snapshot($threadId);
+            foreach ($state['turns'] as $turn) {
                 if ($turn['state'] === 'settled' || ($turn['state'] === 'awaiting-human' && ! $includeParked)) {
                     continue;
                 }
+                // First, so that no decision can still be taken for a turn that is over.
+                $this->withdrawApprovals($threadId, $turn['turnId'], $state);
                 $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turn['turnId'], 'data' => ['turnId' => $turn['turnId'], 'action' => 'reap']]);
                 $count++;
             }

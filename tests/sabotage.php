@@ -257,6 +257,8 @@ $mutations = [
     ['the queue delivers what was withdrawn meanwhile', 'src/FancyChat.php', "        \$this->dropWithdrawn(\$threadId);\n        \$state", "        \$state"],
     ['two options with one id', 'src/FancyChat.php', "if (count(array_unique(\$optionIds)) !== count(\$optionIds)) {", 'if (false) {'],
     ['an ambiguous option decides', 'src/FancyChat.php', "count(\$matches) === 1 ? \$matches[0] : null", "\$matches === [] ? null : \$matches[count(\$matches) - 1]"],
+    ['a reaped turn keeps its approvals', 'src/FancyChat.php', "                \$this->withdrawApprovals(\$threadId, \$turn['turnId'], \$state);\n                \$this->append", "                \$this->append"],
+    ['a decision for a turn reaped before', 'src/FancyChat.php', " || (\$turn !== null && \$turn['state'] === 'settled' && \$turn['reason'] === 'stalled')", ''],
 ];
 
 $failed = [];

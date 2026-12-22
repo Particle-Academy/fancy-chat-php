@@ -335,3 +335,37 @@ it('takes no decision by an option id an older version let stand for two', funct
     expect(decide('ap_1', 'x'))->toBe([422, 'approval.option'])->and(chat()->snapshot('t_1')['approvals'][0]['state'])->toBe('pending')
         ->and(decide('ap_1', 'no'))->toBe([200, null]);
 });
+
+// ---------------------------------------------------------------- the reaper
+
+it('withdraws the approvals of a turn it reaps', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store, 'fancy-chat.reaper.include_parked' => true, 'fancy-chat.reaper.timeout_ms' => 1000]);
+    $write = new CountingWrite;
+    bindHost()->backend(asking([['approvalId' => 'ap_1', 'stagedWrite' => 'w'], ['approvalId' => 'ap_2']]))->stagedWrite('w', $write);
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    tick(1000);
+    expect(chat()->reap())->toBe(1);
+    $state = chat()->snapshot('t_1');
+    expect($state['turns'][0]['reason'])->toBe('stalled')->and(array_column($state['approvals'], 'state'))->toBe(['withdrawn', 'withdrawn'])
+        ->and(decide('ap_1', 'yes'))->toBe([409, 'approval.state'])->and($write->applied)->toBe([])->and($state['illegal'])->toBe(0);
+})->with('stores');
+
+it('takes no decision for a turn an older version reaped', function (): void {
+    chatApp();
+    $write = new CountingWrite;
+    bindHost()->backend(asking([['approvalId' => 'ap_1', 'stagedWrite' => 'w']]))->stagedWrite('w', $write);
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    $turn = chat()->snapshot('t_1')['turns'][0]['turnId'];
+    chat()->append('t_1', ['type' => 'turn.settled', 'data' => ['turnId' => $turn, 'action' => 'reap']]);
+    expect(decide('ap_1', 'yes'))->toBe([409, 'approval.state'])->and($write->applied)->toBe([]);
+});
+
+it('still decides an approval of the host after its turn completed', function (): void {
+    chatApp();
+    bindHost()->backend(new ScriptedBackend(function (TurnInput $input): iterable {
+        chat()->append('t_1', ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo()]]]);
+        yield ['type' => 'usage'];
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    expect(chat()->snapshot('t_1')['turns'][0]['outcome'])->toBe('completed')->and(decide('ap_1', 'yes'))->toBe([200, null]);
+});
