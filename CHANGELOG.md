@@ -79,6 +79,14 @@ version number is not a stability promise until 1.0; read the entry.
   **What to do:** nothing.
 - **`ChatTurnSettled` fires once per turn, also when two processes end it at the same
   moment.** **What to do:** nothing.
+- **The next queued message starts after the reaper ends a turn,** instead of waiting for
+  the person to write again. A queued message whose own turn ends before it began, by a
+  stop or by the reaper, is `dropped` and not started a second time; `retry` sends it
+  again. Queues that were already waiting in an idle thread are left alone: they move with
+  the thread's next turn, as before. **What to do:** nothing.
+- **With `edit_resend.policy` set to `truncate` and a backend that cannot stop, the turn
+  that was cut off ends when its run does.** It stayed `cancelling`, and the edited message
+  waited behind it. **What to do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 

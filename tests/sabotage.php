@@ -251,10 +251,10 @@ $mutations = [
     ['a backend queues a message', 'src/FancyChat.php', "            && (\$message['delivery'] ?? null) !== 'queued'\n", ''],
     ['a backend replaces a message', 'src/FancyChat.php', "            && (\$message['supersedes'] ?? null) === null;", ';'],
     ["a backend edits a person's message", 'src/FancyChat.php', "if ((\$message['author']['kind'] ?? null) === 'human') {", 'if (false) {'],
-    ['a replaced message still delivered', 'src/FancyChat.php', "(\$m['superseded'] || \$m['retracted'])", "\$m['retracted']"],
-    ['a retracted message still delivered', 'src/FancyChat.php', "(\$m['superseded'] || \$m['retracted'])", "\$m['superseded']"],
+    ['a replaced message still delivered', 'src/FancyChat.php', "\$m['superseded'] || \$m['retracted'] ||", "\$m['retracted'] ||"],
+    ['a retracted message still delivered', 'src/FancyChat.php', "\$m['superseded'] || \$m['retracted'] ||", "\$m['superseded'] ||"],
     ['a replaced message keeps its place in the queue', 'src/FancyChat.php', "            \$this->dropWithdrawn(\$threadId);\n            \$this->append(\$threadId, ['type' => 'delivery.changed'", "            \$this->append(\$threadId, ['type' => 'delivery.changed'"],
-    ['the queue delivers what was withdrawn meanwhile', 'src/FancyChat.php', "        \$this->dropWithdrawn(\$threadId);\n        \$state", "        \$state"],
+    ['the queue delivers what was withdrawn meanwhile', 'src/FancyChat.php', "            \$this->dropWithdrawn(\$threadId);\n            \$state", "            \$state"],
     ['two options with one id', 'src/FancyChat.php', "if (count(array_unique(\$optionIds)) !== count(\$optionIds)) {", 'if (false) {'],
     ['an ambiguous option decides', 'src/FancyChat.php', "count(\$matches) === 1 ? \$matches[0] : null", "\$matches === [] ? null : \$matches[count(\$matches) - 1]"],
     ['a reaped turn keeps its approvals', 'src/FancyChat.php', "                \$this->withdrawApprovals(\$threadId, \$turn['turnId'], \$state);\n                \$this->append", "                \$this->append"],
@@ -280,6 +280,9 @@ $mutations = [
     ['a job runs as often as it is delivered', 'src/FancyChat.php', "if (\$ticket !== null && ! \$this->store->claim(\$ticket, 'waiting', 'taken')) {", 'if (false) {'],
     ['a job forgets its ticket', 'src/Jobs/RunTurn.php', "        \$this->ticket = \$ticket;\n", ''],
     ['two threads share an approval id', 'src/FancyChat.php', "if (\$this->store->locate(\$id) !== \$threadId) {", 'if (false) {'],
+    ['nothing starts after the reaper', 'src/FancyChat.php', "if (\$count > \$before) {", 'if (false) {'],
+    ['the reaper starts what an idle thread left queued', 'src/FancyChat.php', "if (\$count > \$before) {", 'if (true) {'],
+    ['a message comes round again after its turn ended', 'src/FancyChat.php', " || (\$turn['state'] ?? null) === 'settled')", ')'],
 ];
 
 $failed = [];

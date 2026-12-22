@@ -1598,11 +1598,16 @@ final class FancyChat
         return [array_merge($q, ['allowNote' => ($q['allowNote'] ?? false) === true, 'turnId' => $turnId, 'state' => 'open']), null];
     }
 
-    /** Drops every queued message its author replaced, or that was retracted: it must never reach the agent. */
+    /**
+     * Drops every queued message that must never reach the agent: its author
+     * replaced it, it was retracted, or its own turn ended before it began.
+     */
     private function dropWithdrawn(string $threadId): void
     {
-        foreach ($this->snapshot($threadId)['messages'] as $m) {
-            if ($m['delivery'] === 'queued' && ($m['superseded'] || $m['retracted'])) {
+        $state = $this->snapshot($threadId);
+        foreach ($state['messages'] as $m) {
+            $turn = is_string($m['turnId'] ?? null) ? $this->findRecord($state, 'turns', 'turnId', $m['turnId']) : null;
+            if ($m['delivery'] === 'queued' && ($m['superseded'] || $m['retracted'] || ($turn['state'] ?? null) === 'settled')) {
                 $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $m['id'], 'action' => 'drop']]);
             }
         }
@@ -1951,7 +1956,8 @@ final class FancyChat
     }
 
     /**
-     * Settles every turn whose thread has been silent for reaper.timeout_ms.
+     * Settles every turn whose thread has been silent for reaper.timeout_ms, and
+     * starts the next message queued behind it.
      * Parked turns are left alone unless reaper.include_parked is on, or an
      * approval they wait for has expired.
      */
@@ -1964,6 +1970,7 @@ final class FancyChat
         foreach ($this->store->staleThreads($this->now() - $timeout) as $threadId) {
             $count += $this->expireApprovals($threadId);
             $state = $this->snapshot($threadId);
+            $before = $count;
             foreach ($state['turns'] as $turn) {
                 if ($turn['state'] === 'settled' || ($turn['state'] === 'awaiting-human' && ! $includeParked)) {
                     continue;
@@ -1972,6 +1979,10 @@ final class FancyChat
                 $this->withdrawApprovals($threadId, $turn['turnId'], $state);
                 $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turn['turnId'], 'data' => ['turnId' => $turn['turnId'], 'action' => 'reap']]);
                 $count++;
+            }
+            // Only where a turn just ended: what an idle thread left queued long ago stays put.
+            if ($count > $before) {
+                $this->dequeueNext($threadId);
             }
         }
 

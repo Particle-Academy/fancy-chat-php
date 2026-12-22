@@ -595,3 +595,62 @@ it('resumes a turn once when its last two approvals are decided at the same mome
     $resumes = array_filter(chat()->store()->after('t_1', 0, 100), fn (array $e): bool => ($e['data']['action'] ?? null) === 'resume');
     expect(count($resumes))->toBe(1);
 });
+
+// ---------------------------------------------------------------- what comes after an end
+
+it('starts the next queued message after the reaper ends a turn', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store, 'fancy-chat.reaper.timeout_ms' => 1000]);
+    \Illuminate\Support\Facades\Queue::fake();
+    bindHost()->backend(replyBackend());
+    foreach (['A', 'B', 'C'] as $text) {
+        http('POST', '/fancy-chat/threads/t_1/messages', textMessage($text), 'human:u_1');
+    }
+    tick(1000);
+    expect(chat()->reap())->toBe(1);
+    $state = chat()->snapshot('t_1');
+    expect(array_column($state['turns'], 'state'))->toBe(['settled', 'pending'])->and($state['turns'][1]['messageId'])->toBe($state['messages'][1]['id']);
+    // B's job is lost as well. Its turn is over with it: C is next, and B does not come round again.
+    tick(1000);
+    expect(chat()->reap())->toBe(1);
+    $state = chat()->snapshot('t_1');
+    expect($state['turns'][2]['messageId'])->toBe($state['messages'][2]['id'])
+        ->and(array_column($state['messages'], 'delivery'))->toBe(['sent', 'dropped', 'queued']);
+    tick(1000);
+    chat()->reap();
+    $state = chat()->snapshot('t_1');
+    expect(count($state['turns']))->toBe(3)->and($state['messages'][2]['delivery'])->toBe('dropped')->and($state['illegal'])->toBe(0);
+})->with('stores');
+
+it('does not start old queued messages of a thread it had nothing to end in', function (): void {
+    chatApp(['fancy-chat.reaper.timeout_ms' => 1000]);
+    bindHost()->backend(replyBackend());
+    chat()->append('t_1', ['type' => 'message.created', 'actor' => ['kind' => 'human', 'id' => 'u_1'], 'data' => ['message' => ['id' => 'm', 'role' => 'user', 'parts' => [], 'delivery' => 'queued']]]);
+    tick(1000);
+    expect(chat()->reap())->toBe(0)->and(chat()->snapshot('t_1')['turns'])->toBe([]);
+});
+
+it('does not start a message again whose turn was stopped before it began', function (): void {
+    chatApp();
+    \Illuminate\Support\Facades\Queue::fake();
+    bindHost()->backend(replyBackend());
+    foreach (['A', 'B'] as $text) {
+        http('POST', '/fancy-chat/threads/t_1/messages', textMessage($text), 'human:u_1');
+    }
+    expect([stop(), stop(), stop()])->toBe(['ok', 'ok', 'not-running'])
+        ->and(count(chat()->snapshot('t_1')['turns']))->toBe(2);
+});
+
+it('ends a truncated turn whose backend cannot stop, once its run ends', function (): void {
+    chatApp(['fancy-chat.edit_resend.policy' => 'truncate']);
+    $seen = [];
+    bindHost()->backend(new ScriptedBackend(function (TurnInput $input) use (&$seen): iterable {
+        $seen[] = $input->parts[0]['text'];
+        if ($seen === ['A']) {
+            $resent = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('A2') + ['supersedes' => $input->messageId], 'human:u_1');
+            expect($resent['body']['delivery'])->toBe('queued');
+        }
+        yield ['type' => 'usage'];
+    }, ['steering' => false, 'cancel' => false, 'approvals' => true]));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('A'), 'human:u_1');
+    expect($seen)->toBe(['A', 'A2'])->and(array_column(chat()->snapshot('t_1')['turns'], 'outcome'))->toBe(['cancelled', 'completed']);
+});
