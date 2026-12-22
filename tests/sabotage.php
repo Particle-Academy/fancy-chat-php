@@ -93,9 +93,9 @@ $mutations = [
     ['backend parts trusted', 'src/FancyChat.php', "\$v = Json::isObject(\$message) ? Parts::validateList(\$message['parts'] ?? [], 'agent', \$this->partLimits())", "\$v = Json::isObject(\$message) ? Parts::validateList(\$message['parts'] ?? [], 'server', \$this->partLimits())"],
     ['backend exception stored', 'src/FancyChat.php', "'action' => 'fail', 'reason' => 'backend.error'", "'action' => 'fail', 'reason' => substr(\$e->getMessage(), 0, 120)"],
     ['decision from an agent', 'src/FancyChat.php', "\$actor = \$this->resolveActor(\$request);\n        \$this->requireHuman(\$actor);\n        \$threadId = \$this->store->locate(\$approvalId)", "\$actor = \$this->resolveActor(\$request);\n        \$threadId = \$this->store->locate(\$approvalId)"],
-    ['decider taken from the body', 'src/FancyChat.php', "'decidedBy' => \$actor,\n                'optionId'", "'decidedBy' => \$body['decidedBy'] ?? \$actor,\n                'optionId'"],
-    ['second decision allowed', 'src/FancyChat.php', "if (\$record['state'] !== 'pending' || (\$turn !== null", "if (\$record['state'] === 'applied' || (\$turn !== null"],
-    ['unoffered option decides', 'src/FancyChat.php', "if (\$decision === null) {\n            throw new ChatException('approval.option', 422);", "if (\$option === null && false) {\n            throw new ChatException('approval.option', 422);"],
+    ['decider taken from the body', 'src/FancyChat.php', '\'decidedBy\' => $actor,', '\'decidedBy\' => $body[\'decidedBy\'] ?? $actor,'],
+    ['second decision allowed', 'src/FancyChat.php', '$record[\'state\'] !== \'pending\' || (is_string($record[\'turnId\']', '$record[\'state\'] === \'applied\' || (is_string($record[\'turnId\']'],
+    ['unoffered option decides', 'src/FancyChat.php', 'if ($decision === null) {', 'if ($option === null && false) {'],
     ['in-flight claim ignored', 'src/FancyChat.php', "if (! \$this->store->claim(\$approvalId, 'pending', 'deciding')) {", "if (! \$this->store->claim(\$approvalId, 'pending', 'deciding') && false) {"],
     ['reject applies the write', 'src/FancyChat.php', "if (\$decision !== 'reject' && is_string(\$writeName)", "if (is_string(\$writeName)"],
     ['apply without a human decision', 'src/FancyChat.php', "if (\$record === null || ! in_array(\$record['state'], ['approved', 'edited'], true) || ! Hitl::canDecide(\$record['decidedBy'] ?? null)) {", 'if ($record === null) {'],
@@ -105,10 +105,10 @@ $mutations = [
     ['stop keeps the parked approval', 'src/FancyChat.php', "\$this->append(\$threadId, ['type' => 'approval.withdrawn', 'turnId' => \$turnId, 'data' => ['approvalId' => \$a['approvalId']]]);", ';'],
     ['unsupported cancel attempted', 'src/FancyChat.php', "(\$this->backend->capabilities()['cancel'] ?? false) !== true", 'false'],
     ['confirm wait ignored', 'src/FancyChat.php', "(int) \$this->cfg('cancel.confirm_wait_ms', 2000)", '2000'],
-    ['interrupt settles as cancelled', 'src/FancyChat.php', "\$mode === 'stop' ? 'cancelled' : 'interrupted'", "'cancelled'"],
+    ['interrupt settles as cancelled', 'src/FancyChat.php', '$this->store->claim(\'cancel:\'.$turnId, \'interrupt\', \'done\') ? \'interrupted\' : \'cancelled\'', '\'cancelled\''],
     ['anyone unsends', 'src/FancyChat.php', "throw new ChatException('message.author', 403);", ';'],
     ['unsend after delivery', 'src/FancyChat.php', "if (\$message['delivery'] !== 'queued') {\n            throw new ChatException('delivery.illegal', 409);", "if (false) {\n            throw new ChatException('delivery.illegal', 409);"],
-    ['reaper one ms early', 'src/FancyChat.php', 'staleThreads($this->now() - $timeout)', 'staleThreads($this->now() - $timeout + 1)'],
+    ['reaper one ms early', 'src/FancyChat.php', '$cutoff = $this->now() - $timeout;', '$cutoff = $this->now() - $timeout + 1;'],
     ['reaper kills parked turns', 'src/FancyChat.php', "(\$turn['state'] === 'awaiting-human' && ! \$includeParked)", 'false'],
     ['poll wait unclamped', 'src/FancyChat.php', "min(\$waitMs, (int) \$this->cfg('poll.max_wait_ms', 30000))", '$waitMs'],
     ['sse never heartbeats', 'src/FancyChat.php', "\$write(\": heartbeat\\n\\n\");", ';'],
@@ -144,8 +144,8 @@ $mutations = [
     ['branch turns ignore approvals', 'src/Contract/Projection.php', "if (isset(\$ids[\$a['approvalId']]) && is_string(\$a['turnId'] ?? null)) {", 'if (false) {'],
     ['branch turns skip the superseded message', 'src/Contract/Projection.php', "array_merge([\$supersededId], \$branch['rowIds'])", "\$branch['rowIds']"],
     ['backend approvals published at once', 'src/FancyChat.php', "            \$this->heldHitl[\$turnId][] = \$event;\n\n            return;\n", ''],
-    ['held approvals never published', 'src/FancyChat.php', "            \$this->publishHeld(\$threadId, \$turnId, \$refuse);\n", ''],
-    ['parking listeners run after publishing', 'src/FancyChat.php', "        \$this->app->make('events')->dispatch(new ChatTurnParking(\$threadId, \$turnId, \$ids));\n        foreach (\$held as \$event) {\n            try {\n                \$this->appendAs(\$threadId, \$event, 'agent');\n            } catch (ChatException \$e) {\n                \$refuse(\$e->error, \$event['type']);\n            }\n        }", "        foreach (\$held as \$event) {\n            try {\n                \$this->appendAs(\$threadId, \$event, 'agent');\n            } catch (ChatException \$e) {\n                \$refuse(\$e->error, \$event['type']);\n            }\n        }\n        \$this->app->make('events')->dispatch(new ChatTurnParking(\$threadId, \$turnId, \$ids));"],
+    ['held approvals never published', 'src/FancyChat.php', '$this->heldHitl[$turnId] ?? [];', '[];'],
+    ['parking listeners run after publishing', 'src/FancyChat.php', '$this->app->make(\'events\')->dispatch(new ChatTurnParking($threadId, $turnId, $ids));', ';'],
     ['unparked approvals published', 'src/FancyChat.php', "\$this->heldHitl[\$turnId] ?? [] : [] as \$held) {\n            \$this->append(", "\$this->heldHitl[\$turnId] ?? [] : [] as \$held) {\n            \$this->appendAs(\$threadId, \$held, 'agent');\n            continue;\n            \$this->append("],
     ['an early decision is lost', 'src/FancyChat.php', "            \$this->resumeParkedIfDecided(\$threadId, \$turnId, \$decidedBefore);\n", ''],
     // 'if ($approval !== null || $question !== null)' -> 'if (true)' is no longer listed: the
@@ -158,7 +158,7 @@ $mutations = [
     // the projected turn and returns unless it is settled with an outcome, so a park
     // (state awaiting-human, outcome null) never fires. That guard is mutated instead:
     ['settled event fires twice', 'src/FancyChat.php', "if (\$stored['type'] === 'turn.settled' && ! \$settledBefore) {", "if (\$stored['type'] === 'turn.settled') {"],
-    ['settled event drops the reason', 'src/FancyChat.php', "\$turn['outcome'], is_string(\$turn['reason'] ?? null) ? \$turn['reason'] : null));", "\$turn['outcome'], null));"],
+    ['settled event drops the reason', 'src/FancyChat.php', '$turn[\'outcome\'], is_string($turn[\'reason\'] ?? null) ? $turn[\'reason\'] : null);', '$turn[\'outcome\'], null);'],
     ['turn forgets its message', 'src/Contract/Projection.php', "'messageId' => \$origin === null ? null : \$state['messages'][\$origin]['id']];", "'messageId' => null];"],
     ['message never learns its turn', 'src/Contract/Projection.php', "                    \$state['messages'][\$origin]['turnId'] = \$data['turnId'];\n", ''],
     ['turn started without its message', 'src/FancyChat.php', "'data' => ['turnId' => \$turnId, 'messageId' => \$messageId]]);", "'data' => ['turnId' => \$turnId]]);"],
@@ -241,7 +241,7 @@ $mutations = [
     ['the deadline itself is still in time', 'src/FancyChat.php', "\$deadline !== null && \$this->now() >= \$deadline", "\$deadline !== null && \$this->now() > \$deadline"],
     ['a deadline that is no timestamp accepted', 'src/FancyChat.php', "if ((\$a['expiresAt'] ?? null) !== null && self::timestampMs(\$a['expiresAt']) === null) {", 'if (false) {'],
     ['a message queues behind an expired approval', 'src/FancyChat.php', "        \$this->expireApprovals(\$threadId);\n\n        \$messageId", '        $messageId'],
-    ['the reaper leaves expired approvals', 'src/FancyChat.php', "            \$count += \$this->expireApprovals(\$threadId);\n", ''],
+    ['the reaper leaves expired approvals', 'src/FancyChat.php', '$ended = $this->expireApprovalsLocked($threadId);', '$ended = 0;'],
     ['an expired turn keeps its other approvals', 'src/FancyChat.php', "            \$this->withdrawApprovals(\$threadId, \$turn['turnId'], \$state);\n            \$this->append(\$threadId, ['type' => 'turn.settled', 'turnId' => \$turn['turnId'], 'data' => ['turnId' => \$turn['turnId'], 'action' => 'reap', 'reason' => 'approval.expired']]);", "            \$this->append(\$threadId, ['type' => 'turn.settled', 'turnId' => \$turn['turnId'], 'data' => ['turnId' => \$turn['turnId'], 'action' => 'reap', 'reason' => 'approval.expired']]);"],
     ['nothing starts after an approval expired', 'src/FancyChat.php', "        if (\$count > 0) {\n            \$this->dequeueNext(\$threadId);", "        if (false) {\n            \$this->dequeueNext(\$threadId);"],
     ['a backend writes as a person', 'src/FancyChat.php', "if (\$v['ok'] && ! self::isAgentMessage(\$message)) {", 'if (false) {'],
@@ -256,8 +256,9 @@ $mutations = [
     ['the queue delivers what was withdrawn meanwhile', 'src/FancyChat.php', "            \$this->dropWithdrawn(\$threadId);\n            \$state", "            \$state"],
     ['two options with one id', 'src/FancyChat.php', "if (count(array_unique(\$optionIds)) !== count(\$optionIds)) {", 'if (false) {'],
     ['an ambiguous option decides', 'src/FancyChat.php', "count(\$matches) === 1 ? \$matches[0] : null", "\$matches === [] ? null : \$matches[count(\$matches) - 1]"],
-    ['a reaped turn keeps its approvals', 'src/FancyChat.php', "                \$this->withdrawApprovals(\$threadId, \$turn['turnId'], \$state);\n                \$this->append", "                \$this->append"],
-    ['a decision for a turn reaped before', 'src/FancyChat.php', " || (\$turn !== null && \$turn['state'] === 'settled' && \$turn['reason'] === 'stalled')", ''],
+    ['a reaped turn keeps its approvals', 'src/FancyChat.php', '                    $this->withdrawApprovals($threadId, $turn[\'turnId\'], $state);
+                    $this->append', '                    $this->append'],
+    ['a decision for a turn reaped before', 'src/FancyChat.php', ' || (is_string($record[\'turnId\'] ?? null) && ($turn === null || in_array($turn[\'state\'], [\'settled\', \'cancelling\'], true)))', ''],
     ['what JSON cannot hold weighs nothing', 'src/Contract/Json.php', "return \$json === false ? null : strlen(\$json);", "return \$json === false && json_last_error() === JSON_ERROR_DEPTH ? null : strlen((string) \$json);"],
     ['a backend commits an undo', 'src/FancyChat.php', "        'undo.opened', 'undo.committed', 'undo.reverted',\n", ''],
     ["a backend writes the server's extension events", 'src/FancyChat.php', " || str_starts_with(\$type, 'x-fancy-chat.')", ''],
@@ -266,8 +267,8 @@ $mutations = [
     ['late events after a stop are kept', 'src/FancyChat.php', "                if (\$ended !== null) {\n", "                if (false) {\n"],
     ['a reaped run goes on', 'src/FancyChat.php', "if (\$ended === 'reap') {", 'if (false) {'],
     ['an interrupt ends as a stop', 'src/FancyChat.php', "\$this->store->claim('cancel:'.\$turnId, 'interrupt', 'done') ? 'interrupted' : 'cancelled'", "'cancelled'"],
-    ['a parked turn waits for the backend to confirm', 'src/FancyChat.php', "if (\$outcome === CancelOutcome::OK || \$turn['state'] === 'awaiting-human') {", "if (\$outcome === CancelOutcome::OK) {"],
-    ['a turn stopped before its job stays open', 'src/FancyChat.php', "        if (\$turn['state'] === 'cancelling') {\n            // Stopped", "        if (false) {\n            // Stopped"],
+    ['a parked turn waits for the backend to confirm', 'src/FancyChat.php', '$outcome === CancelOutcome::OK || in_array($turn[\'state\'], [\'pending\', \'awaiting-human\'], true)', '$outcome === CancelOutcome::OK'],
+    ['a turn stopped before its job stays open', 'src/FancyChat.php', '[\'pending\', \'awaiting-human\']', '[\'awaiting-human\']'],
     ['a turn is settled twice', 'src/FancyChat.php', "if (! \$this->turnIsSettled(\$threadId, \$turnId)) {", 'if (true) {'],
     ['a stopped turn still reports what it held', 'src/FancyChat.php', "foreach (\$ended === null ? \$this->heldHitl[\$turnId] ?? [] : [] as \$held) {", "foreach (\$this->heldHitl[\$turnId] ?? [] as \$held) {"],
     ['a line break ends a thread id', 'src/FancyChat.php', "{1,128}\$/D'", "{1,128}\$/'"],
@@ -276,27 +277,46 @@ $mutations = [
     ['a line break ends a part kind', 'src/Contract/Parts.php', "[a-z0-9._-]*\$/D'", "[a-z0-9._-]*\$/'"],
     ['two messages at once start two turns', 'src/FancyChat.php', "if (! \$this->store instanceof LocksThreads || \$this->heldNudges !== null) {", 'if (true) {'],
     ['a nudge before the commit', 'src/FancyChat.php', "        if (\$this->heldNudges !== null) {\n            \$this->heldNudges[] = \$seq;\n\n            return;\n        }\n", ''],
-    ['a job runs as often as it is delivered', 'src/FancyChat.php', "if (\$ticket !== null && ! \$this->store->claim(\$ticket, 'waiting', 'taken')) {", 'if (false) {'],
+    ['a job runs as often as it is delivered', 'src/FancyChat.php', 'if (! $taken) {', 'if (false) {'],
     ['a job forgets its ticket', 'src/Jobs/RunTurn.php', "        \$this->ticket = \$ticket;\n", ''],
     ['two threads share an approval id', 'src/FancyChat.php', "if (\$this->store->locate(\$id) !== \$threadId) {", 'if (false) {'],
-    ['nothing starts after the reaper', 'src/FancyChat.php', "if (\$count > \$before) {", 'if (false) {'],
-    ['the reaper starts what an idle thread left queued', 'src/FancyChat.php', "if (\$count > \$before) {", 'if (true) {'],
+    ['nothing starts after the reaper', 'src/FancyChat.php', 'if ($ended > 0) {', 'if (false) {'],
+    ['the reaper starts what an idle thread left queued', 'src/FancyChat.php', 'if ($ended > 0) {', 'if (true) {'],
     ['a message comes round again after its turn ended', 'src/FancyChat.php', " || (\$turn['state'] ?? null) === 'settled')", ')'],
+    ['late backend publication bypasses locked state', 'src/FancyChat.php', 'if (($turn[\'state\'] ?? null) !== \'running\') {', 'if (false) {'],
+    ['terminal host approvals may publish', 'src/FancyChat.php', 'is_string($turnId) && ! $this->acceptsTurnEvents($threadId, $turnId)', 'false'],
+    ['ticketless jobs enter the backend', 'src/FancyChat.php', 'if ($ticket === null) {', 'if (false) {'],
+    ['ticket deadline allows its exact expiry', 'src/Store/MemoryThreadEventStore.php', '($row[\'expires\'] ?? 0) <= $nowMs', '($row[\'expires\'] ?? 0) < $nowMs'],
+    ['database ticket deadline allows its exact expiry', 'src/Store/DatabaseThreadEventStore.php', '->where(\'expires_at_ms\', \'>\', $nowMs)', '->where(\'expires_at_ms\', \'>=\', $nowMs)'],
+    ['memory tickets are never retired', 'src/Store/MemoryThreadEventStore.php', 'unset($this->hitl[$ticket]);', ';'],
+    ['memory run cleanup deletes approvals', 'src/Store/MemoryThreadEventStore.php', '$row[\'kind\'] === \'run\' && ($row[\'expires\'] ?? 0) <= $nowMs', '($row[\'expires\'] ?? 0) <= $nowMs'],
+    ['database run cleanup deletes approvals', 'src/Store/DatabaseThreadEventStore.php', '->where(\'kind\', \'run\')->where(fn ($q) =>', '->where(fn ($q) =>'],
+    ['settlement callbacks run under the lock', 'src/FancyChat.php', '        if ($this->heldNudges !== null) {
+            $this->heldSettled[] = $event;
+
+            return;
+        }', ''],
+    ['parking id conflict leaves an orphan event', 'src/FancyChat.php', '$this->heldNudges !== null && $this->store instanceof LocksThreads', 'false'],
 ];
 
 $failed = [];
 $missing = [];
+$checkOnly = in_array('--check-targets', $argv, true);
 foreach ($mutations as [$name, $file, $search, $replace]) {
     $path = $root.'/'.$file;
     $original = (string) file_get_contents($path);
-    if (! str_contains($original, $search)) {
+    $candidate = str_replace("\r\n", "\n", $original);
+    if (! str_contains($candidate, $search)) {
         echo "MISSING  {$name}: pattern not found in {$file}\n";
         $missing[] = $name;
 
         continue;
     }
+    if ($checkOnly) {
+        continue;
+    }
     try {
-        file_put_contents($path, str_replace($search, $replace, $original));
+        file_put_contents($path, str_replace($search, $replace, $candidate));
         $cmd = escapeshellarg(PHP_BINARY).' '.escapeshellarg($root.'/vendor/bin/pest').' --bail 2>&1';
         $env = getenv();
         $env['FANCY_CHAT_SABOTAGE'] = '1';
@@ -317,5 +337,9 @@ foreach ($mutations as [$name, $file, $search, $replace]) {
 
 $total = count($mutations);
 $caught = $total - count($failed) - count($missing);
+if ($checkOnly) {
+    echo "sabotage targets: {$total} checked, ".count($missing)." missing; no mutations executed\n";
+    exit($missing !== [] ? 2 : 0);
+}
 echo "sabotage: {$total} mutations, {$caught} caught, ".count($failed).' survived, '.count($missing)." missing\n";
 exit($missing !== [] ? 2 : ($failed !== [] ? 1 : 0));

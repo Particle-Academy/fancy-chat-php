@@ -10,6 +10,37 @@ version number is not a stability promise until 1.0; read the entry.
 
 ### Fixed
 
+- **0.6.0: terminal turns cannot publish or authorize late approvals.** Backend
+  event publication, a held approval batch and its park, and human decision
+  admission now recheck the turn under the same thread lock as their write.
+  Parking and preview callbacks run before that check. Settlement listeners run
+  after the lock is released. A host approval bound to a completed, stopped or
+  reaped turn answers `approval.state` (409); an unbound host approval remains
+  usable. **What to do:** create a new approval for new work instead of deciding
+  an ended turn's old approval.
+- **0.6.0: local stop intent is authoritative when remote cancellation is
+  unavailable or throws.** Pending and parked turns settle, and their approvals
+  are withdrawn. A running turn discards later output immediately and settles
+  when the backend returns or the reaper ends it. The cancellation response still
+  reports the remote outcome (`unsupported` or `uncertain` where appropriate).
+- **0.6.0: a queued message survives expiry of the approval ahead of it.** Expiry
+  and stale-turn settlement complete as one locked batch, before the next queued
+  message is opened or dispatched.
+- **BREAKING in 0.6.0: pre-upgrade jobs without an execution ticket refuse.** They
+  record `queue.ticket-missing` and never enter the backend, including resume
+  jobs redelivered after a worker crash. **What to do:** stop and restart queue
+  workers when upgrading, run the new migration before dispatching jobs, and
+  schedule `fancy-chat:reap` to settle abandoned turns. Do not replay old jobs by
+  inventing new tickets; a person may retry the resulting failed turn.
+- **0.6.0: execution tickets have a bounded lifetime in both built-in stores.**
+  A successful claim deletes its row atomically, so redelivery still refuses
+  without permanent tombstones. Settlement retires that turn's remaining run
+  and cancellation rows. Waiting tickets expire after configurable
+  `queue.ticket_ttl_ms` (default 86,400,000 ms); dispatch and the reaper collect
+  expired tickets and pre-upgrade run rows. Approval and question routing rows
+  are retained. **Custom stores:** implement the optional `ExecutionTickets`
+  interface for this lifecycle; the existing `ThreadEventStore` interface is
+  unchanged and its fallback keeps the prior one-use claim semantics.
 - **A thread that could no longer be read is readable again.** An event could be stored
   that nested deeper than the server could send back, and every read of its thread then
   failed. Such threads read normally once you upgrade; nothing is lost and there is

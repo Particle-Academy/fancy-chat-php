@@ -137,5 +137,7 @@ return [
         /* RunTurn: seconds one turn may take, and attempts to start it. A turn that began is never run twice. */
         'timeout' => 600,
         'tries' => 1,
+        /* A waiting ticket expires after one day. Expired jobs never enter the backend. */
+        'ticket_ttl_ms' => 86400000,
     ],
 ];

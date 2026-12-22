@@ -23,6 +23,7 @@ use FancyChat\Contract\TypedApproval;
 use FancyChat\Contract\Undo;
 use FancyChat\Jobs\GenerateSuggestions;
 use FancyChat\Jobs\RunTurn;
+use FancyChat\Store\ExecutionTickets;
 use FancyChat\Store\LocksThreads;
 use FancyChat\Store\ThreadEventStore;
 use FancyChat\Events\ChatTurnParking;
@@ -83,6 +84,9 @@ final class FancyChat
 
     /** @var list<int>|null the nudges to send once the thread is let go; null while nothing holds it */
     private ?array $heldNudges = null;
+
+    /** @var list<ChatTurnSettled> listeners run only after the outer store lock is released */
+    private array $heldSettled = [];
 
     private ?Closure $clock = null;
 
@@ -209,16 +213,22 @@ final class FancyChat
         try {
             $result = $this->store->locked($threadId, function () use ($work): mixed {
                 $this->heldNudges = [];
+                $this->heldSettled = [];
 
                 return $work();
             });
             $nudges = $this->heldNudges ?? [];
+            $settled = $this->heldSettled;
         } finally {
             $this->heldNudges = null;
+            $this->heldSettled = [];
         }
         // Only now can another process read what they announce.
         foreach ($nudges as $seq) {
             $this->nudge($threadId, $seq);
+        }
+        foreach ($settled as $event) {
+            $this->app->make('events')->dispatch($event);
         }
 
         return $result;
@@ -248,6 +258,12 @@ final class FancyChat
      * @return array<string, mixed>
      */
     private function appendAs(string $threadId, array $partial, string $origin): array
+    {
+        return $this->appendPrepared($threadId, $this->prepareEvent($threadId, $partial, $origin));
+    }
+
+    /** Validates and calls preview hooks BEFORE taking the thread lock. */
+    private function prepareEvent(string $threadId, array $partial, string $origin): array
     {
         $this->assertThreadId($threadId);
         $hitlType = $partial['type'] ?? null;
@@ -295,6 +311,12 @@ final class FancyChat
             throw new ChatException('event.size', 413);
         }
 
+        return $event;
+    }
+
+    /** Stores a prepared envelope; no backend or preview callback runs here. */
+    private function appendPrepared(string $threadId, array $event): array
+    {
         $settledBefore = false;
         $stored = match ($event['type']) {
             'approval.requested' => $this->appendHitl($threadId, $event, $event['data']['approval']['approvalId'], 'approval', 'pending'),
@@ -304,7 +326,12 @@ final class FancyChat
             'turn.settled' => $this->locked($threadId, function () use ($threadId, $event, &$settledBefore): array {
                 $settledBefore = $this->turnIsSettled($threadId, $event['data']['turnId'] ?? null);
 
-                return $this->store->append($threadId, $event, $this->now());
+                $stored = $this->store->append($threadId, $event, $this->now());
+                if ($this->store instanceof ExecutionTickets && $this->turnIsSettled($threadId, $event['data']['turnId'] ?? null)) {
+                    $this->store->retireExecutions($threadId, $event['data']['turnId']);
+                }
+
+                return $stored;
             }),
             default => $this->store->append($threadId, $event, $this->now()),
         };
@@ -334,7 +361,14 @@ final class FancyChat
      */
     private function appendHitl(string $threadId, array $event, string $id, string $kind, string $state): array
     {
-        return $this->locked($threadId, function () use ($threadId, $event, $id, $kind, $state): array {
+        $work = function () use ($threadId, $event, $id, $kind, $state): array {
+            if ($this->store->locate($id) !== null) {
+                throw new ChatException($kind.'.duplicate', 409);
+            }
+            $turnId = $event['turnId'] ?? null;
+            if (is_string($turnId) && ! $this->acceptsTurnEvents($threadId, $turnId)) {
+                throw new ChatException($kind.'.state', 409);
+            }
             $stored = $this->store->append($threadId, $event, $this->now());
             $this->store->index($id, $threadId, $kind, $state);
             if ($this->store->locate($id) !== $threadId) {
@@ -342,6 +376,37 @@ final class FancyChat
             }
 
             return $stored;
+        };
+        // A parking batch catches an id conflict and keeps its other valid records.
+        // Give this append its own savepoint so the caught conflict rolls back its
+        // event as well. A different thread's unique-index winner is unaffected.
+        if ($this->heldNudges !== null && $this->store instanceof LocksThreads) {
+            return $this->store->locked($threadId, $work);
+        }
+
+        return $this->locked($threadId, $work);
+    }
+
+    /** Only an open turn can publish or accept a human decision. Call under locked(). */
+    private function acceptsTurnEvents(string $threadId, string $turnId): bool
+    {
+        $turn = $this->findRecord($this->snapshot($threadId), 'turns', 'turnId', $turnId);
+
+        return $turn !== null && ! in_array($turn['state'], ['settled', 'cancelling'], true);
+    }
+
+    /** Recheck and publish as one transaction, after all host callbacks. */
+    private function appendRunning(string $threadId, string $turnId, array $partial, string $origin = 'server'): ?array
+    {
+        $event = $this->prepareEvent($threadId, $partial, $origin);
+
+        return $this->locked($threadId, function () use ($threadId, $turnId, $event): ?array {
+            $turn = $this->findRecord($this->snapshot($threadId), 'turns', 'turnId', $turnId);
+            if (($turn['state'] ?? null) !== 'running') {
+                return null;
+            }
+
+            return $this->appendPrepared($threadId, $event);
         });
     }
 
@@ -365,7 +430,13 @@ final class FancyChat
         if ($turn === null || $turn['state'] !== 'settled' || ! is_string($turn['outcome'])) {
             return;
         }
-        $this->app->make('events')->dispatch(new ChatTurnSettled($threadId, $turnId, $turn['outcome'], is_string($turn['reason'] ?? null) ? $turn['reason'] : null));
+        $event = new ChatTurnSettled($threadId, $turnId, $turn['outcome'], is_string($turn['reason'] ?? null) ? $turn['reason'] : null);
+        if ($this->heldNudges !== null) {
+            $this->heldSettled[] = $event;
+
+            return;
+        }
+        $this->app->make('events')->dispatch($event);
     }
 
     private function nudge(string $threadId, int $seq): void
@@ -993,7 +1064,22 @@ final class FancyChat
     private function dispatch(TurnInput $input): void
     {
         $ticket = 'run:'.bin2hex(random_bytes(16));
-        $this->store->index($ticket, $input->threadId, 'run', 'waiting');
+        $issued = $this->locked($input->threadId, function () use ($ticket, $input): bool {
+            if (! $this->acceptsTurnEvents($input->threadId, $input->turnId)) {
+                return false;
+            }
+            if ($this->store instanceof ExecutionTickets) {
+                $this->store->expireExecutions($this->now());
+                $this->store->issueExecution($ticket, $input->threadId, $input->turnId, $this->now() + max(1, (int) $this->cfg('queue.ticket_ttl_ms', 86400000)));
+            } else {
+                $this->store->index($ticket, $input->threadId, 'run', 'waiting');
+            }
+
+            return true;
+        });
+        if (! $issued) {
+            return;
+        }
         $job = new RunTurn($input->toArray(), $ticket);
         if ($this->cfg('queue.connection') !== null) {
             $job->onConnection($this->cfg('queue.connection'));
@@ -1011,37 +1097,43 @@ final class FancyChat
      */
     public function runTurn(TurnInput $input, ?string $ticket = null): void
     {
-        if ($ticket !== null && ! $this->store->claim($ticket, 'waiting', 'taken')) {
-            return;
-        }
         $threadId = $input->threadId;
         $turnId = $input->turnId;
-        $state = $this->snapshot($threadId);
-        $turn = null;
-        foreach ($state['turns'] as $t) {
-            if ($t['turnId'] === $turnId) {
-                $turn = $t;
-            }
-        }
-        if ($turn === null || $this->backend === null) {
-            return;
-        }
-        if ($turn['state'] === 'cancelling') {
-            // Stopped before this job began: there is no run to wait for.
-            $this->settleCancelled($threadId, $turnId);
-            $this->dequeueNext($threadId);
+        $state = $this->locked($threadId, function () use ($input, $threadId, $turnId, $ticket): ?array {
+            if ($ticket === null) {
+                // Pre-upgrade resume jobs have no once-only identity. Never guess a new one.
+                if ($this->acceptsTurnEvents($threadId, $turnId)) {
+                    $this->append($threadId, ['type' => 'x-fancy-chat.refused', 'turnId' => $turnId, 'data' => ['type' => 'run', 'error' => 'queue.ticket-missing']]);
+                }
 
-            return;
-        }
-        if ($input->kind === 'message') {
-            if ($turn['state'] !== 'pending') {
-                return;
+                return null;
             }
-            $this->append($threadId, ['type' => 'turn.transition', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'start']]);
-            if ($input->messageId !== null) {
-                $this->append($threadId, ['type' => 'delivery.changed', 'turnId' => $turnId, 'data' => ['messageId' => $input->messageId, 'action' => 'deliver']]);
+            $taken = $this->store instanceof ExecutionTickets
+                ? $this->store->takeExecution($ticket, $threadId, $turnId, $this->now())
+                : $this->store->claim($ticket, 'waiting', 'taken');
+            if (! $taken) {
+                return null;
             }
-        } elseif ($turn['state'] !== 'running') {
+            $state = $this->snapshot($threadId);
+            $turn = $this->findRecord($state, 'turns', 'turnId', $turnId);
+            if ($turn === null || $this->backend === null) {
+                return null;
+            }
+            if ($input->kind === 'message') {
+                if ($turn['state'] !== 'pending') {
+                    return null;
+                }
+                $this->append($threadId, ['type' => 'turn.transition', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'start']]);
+                if ($input->messageId !== null) {
+                    $this->append($threadId, ['type' => 'delivery.changed', 'turnId' => $turnId, 'data' => ['messageId' => $input->messageId, 'action' => 'deliver']]);
+                }
+            } elseif ($turn['state'] !== 'running') {
+                return null;
+            }
+
+            return $state;
+        });
+        if ($state === null) {
             return;
         }
 
@@ -1069,16 +1161,16 @@ final class FancyChat
             }
             $ended = $this->watchTurn($threadId, $turnId, $seen, $current) ?? $ended;
             if ($current === 'running') {
-                $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'finish']]);
-                $current = 'settled';
+                $this->appendRunning($threadId, $turnId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'finish']]);
+                $current = $this->findRecord($this->snapshot($threadId), 'turns', 'turnId', $turnId)['state'] ?? 'settled';
             }
         } catch (Throwable $e) {
             // The exception text may carry anything the provider said; it is logged, never stored.
             $this->report($e);
             $ended = $this->watchTurn($threadId, $turnId, $seen, $current) ?? $ended;
             if ($current === 'running') {
-                $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'fail', 'reason' => 'backend.error']]);
-                $current = 'settled';
+                $this->appendRunning($threadId, $turnId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'fail', 'reason' => 'backend.error']]);
+                $current = $this->findRecord($this->snapshot($threadId), 'turns', 'turnId', $turnId)['state'] ?? 'settled';
             }
         }
 
@@ -1141,16 +1233,20 @@ final class FancyChat
 
     private function settleIfOpen(string $threadId, string $turnId, string $action): void
     {
-        if (! $this->turnIsSettled($threadId, $turnId)) {
-            $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => $action]]);
-        }
+        $this->locked($threadId, function () use ($threadId, $turnId, $action): void {
+            if (! $this->turnIsSettled($threadId, $turnId)) {
+                $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => $action]]);
+            }
+        });
     }
 
     /** Settles a turn that was being stopped, by how the person asked. */
     private function settleCancelled(string $threadId, string $turnId): void
     {
-        $this->withdrawApprovals($threadId, $turnId, $this->snapshot($threadId));
-        $this->settleIfOpen($threadId, $turnId, $this->store->claim('cancel:'.$turnId, 'interrupt', 'done') ? 'interrupted' : 'cancelled');
+        $this->locked($threadId, function () use ($threadId, $turnId): void {
+            $this->withdrawApprovals($threadId, $turnId, $this->snapshot($threadId));
+            $this->settleIfOpen($threadId, $turnId, $this->store->claim('cancel:'.$turnId, 'interrupt', 'done') ? 'interrupted' : 'cancelled');
+        });
     }
 
     // ---------------------------------------------------------- quick replies
@@ -1354,7 +1450,7 @@ final class FancyChat
     private function appendFromBackend(string $threadId, string $turnId, mixed $raw, string &$current): void
     {
         $refuse = function (string $error, mixed $type = null) use ($threadId, $turnId): void {
-            $this->append($threadId, ['type' => 'x-fancy-chat.refused', 'turnId' => $turnId, 'data' => ['type' => is_string($type) ? $type : null, 'error' => $error]]);
+            $this->appendRunning($threadId, $turnId, ['type' => 'x-fancy-chat.refused', 'turnId' => $turnId, 'data' => ['type' => is_string($type) ? $type : null, 'error' => $error]]);
         };
         if (! is_array($raw)) {
             $refuse('backend.shape');
@@ -1465,11 +1561,17 @@ final class FancyChat
 
             return;
         }
-        if ($type === 'turn.transition' && ($data['action'] ?? null) === 'park') {
-            $this->publishHeld($threadId, $turnId, $refuse);
-        }
         try {
-            $this->appendAs($threadId, $event, 'agent');
+            if ($type === 'turn.transition' && ($data['action'] ?? null) === 'park') {
+                $stored = $this->publishHeld($threadId, $turnId, $event);
+            } else {
+                $stored = $this->appendRunning($threadId, $turnId, $event, 'agent');
+            }
+            if ($stored === null) {
+                $current = $this->findRecord($this->snapshot($threadId), 'turns', 'turnId', $turnId)['state'] ?? 'settled';
+
+                return;
+            }
         } catch (ChatException $e) {
             $refuse($e->error, $type);
 
@@ -1513,28 +1615,40 @@ final class FancyChat
         return true;
     }
 
-    /**
-     * Publishes what a parking turn held: ChatTurnParking first (the host records
-     * evidence), then each record, through the same checks as any append.
-     *
-     * @param  Closure(string, mixed=): void  $refuse
-     */
-    private function publishHeld(string $threadId, string $turnId, Closure $refuse): void
+    /** Prepare outside the lock; publish the complete batch and park atomically. */
+    private function publishHeld(string $threadId, string $turnId, array $park): ?array
     {
         $held = $this->heldHitl[$turnId] ?? [];
         unset($this->heldHitl[$turnId]);
-        if ($held === []) {
-            return;
+        if ($held !== []) {
+            $ids = array_map(fn (array $e): string => (string) ($e['type'] === 'approval.requested' ? ($e['data']['approval']['approvalId'] ?? '') : ($e['data']['question']['questionId'] ?? '')), $held);
+            $this->app->make('events')->dispatch(new ChatTurnParking($threadId, $turnId, $ids));
         }
-        $ids = array_map(fn (array $e): string => (string) ($e['type'] === 'approval.requested' ? ($e['data']['approval']['approvalId'] ?? '') : ($e['data']['question']['questionId'] ?? '')), $held);
-        $this->app->make('events')->dispatch(new ChatTurnParking($threadId, $turnId, $ids));
+        $prepared = [];
         foreach ($held as $event) {
             try {
-                $this->appendAs($threadId, $event, 'agent');
+                $prepared[] = $this->prepareEvent($threadId, $event, 'agent');
             } catch (ChatException $e) {
-                $refuse($e->error, $event['type']);
+                $prepared[] = $this->prepareEvent($threadId, ['type' => 'x-fancy-chat.refused', 'turnId' => $turnId, 'data' => ['type' => $event['type'], 'error' => $e->error]], 'server');
             }
         }
+        $park = $this->prepareEvent($threadId, $park, 'agent');
+
+        return $this->locked($threadId, function () use ($threadId, $turnId, $prepared, $park): ?array {
+            $turn = $this->findRecord($this->snapshot($threadId), 'turns', 'turnId', $turnId);
+            if (($turn['state'] ?? null) !== 'running') {
+                return null;
+            }
+            foreach ($prepared as $event) {
+                try {
+                    $this->appendPrepared($threadId, $event);
+                } catch (ChatException $e) {
+                    $this->append($threadId, ['type' => 'x-fancy-chat.refused', 'turnId' => $turnId, 'data' => ['type' => $event['type'], 'error' => $e->error]]);
+                }
+            }
+
+            return $this->appendPrepared($threadId, $park);
+        });
     }
 
     /** @return array{0: ?array<string, mixed>, 1: ?string} */
@@ -1647,39 +1761,47 @@ final class FancyChat
         $this->requireHuman($actor);
         $threadId = $this->store->locate($approvalId) ?? throw new ChatException('approval.unknown', 404);
         $this->authorize($request, $threadId, 'decide');
-        $state = $this->snapshot($threadId);
-        $record = $this->findRecord($state, 'approvals', 'approvalId', $approvalId) ?? throw new ChatException('approval.unknown', 404);
-        $turn = is_string($record['turnId'] ?? null) ? $this->findRecord($state, 'turns', 'turnId', $record['turnId']) : null;
-        // `stalled`: the reaper ended the turn. Older versions left its approvals pending.
-        if ($record['state'] !== 'pending' || ($turn !== null && $turn['state'] === 'settled' && $turn['reason'] === 'stalled')) {
-            throw new ChatException('approval.state', 409);
-        }
-        if ($this->isPastDeadline($record)) {
-            $this->expireApprovals($threadId);
-
-            throw new ChatException('approval.expired', 409);
-        }
-        $matches = array_values(array_filter($record['options'], fn (array $o): bool => ($o['id'] ?? null) === ($body['optionId'] ?? null)));
-        $option = count($matches) === 1 ? $matches[0] : null;
-        $decision = $option === null ? null : Machines::optionTone((string) $option['kind'])['decision'];
-        if ($decision === null) {
-            throw new ChatException('approval.option', 422);
-        }
-        if (! $this->store->claim($approvalId, 'pending', 'deciding')) {
-            throw new ChatException('approval.in-flight', 409);
-        }
-
         try {
-            $this->append($threadId, ['type' => 'approval.decided', 'actor' => $actor, 'turnId' => $record['turnId'] ?? null, 'data' => [
-                'approvalId' => $approvalId,
-                'decision' => $decision,
-                'decidedBy' => $actor,
-                'optionId' => $option['id'],
-                'note' => is_string($body['note'] ?? null) ? $body['note'] : null,
-            ]]);
-        } catch (Throwable $e) {
-            $this->store->setHitlState($approvalId, 'pending');
+            [$record, $decision] = $this->locked($threadId, function () use ($threadId, $approvalId, $body, $actor): array {
+                $state = $this->snapshot($threadId);
+                $record = $this->findRecord($state, 'approvals', 'approvalId', $approvalId) ?? throw new ChatException('approval.unknown', 404);
+                $turn = is_string($record['turnId'] ?? null) ? $this->findRecord($state, 'turns', 'turnId', $record['turnId']) : null;
+                // `stalled`: the reaper ended the turn. Older versions left its approvals pending.
+                if ($record['state'] !== 'pending' || (is_string($record['turnId'] ?? null) && ($turn === null || in_array($turn['state'], ['settled', 'cancelling'], true)))) {
+                    throw new ChatException('approval.state', 409);
+                }
+                if ($this->isPastDeadline($record)) {
+                    throw new ChatException('approval.expired', 409);
+                }
+                $matches = array_values(array_filter($record['options'], fn (array $o): bool => ($o['id'] ?? null) === ($body['optionId'] ?? null)));
+                $option = count($matches) === 1 ? $matches[0] : null;
+                $decision = $option === null ? null : Machines::optionTone((string) $option['kind'])['decision'];
+                if ($decision === null) {
+                    throw new ChatException('approval.option', 422);
+                }
+                if (! $this->store->claim($approvalId, 'pending', 'deciding')) {
+                    throw new ChatException('approval.in-flight', 409);
+                }
 
+                try {
+                    $this->append($threadId, ['type' => 'approval.decided', 'actor' => $actor, 'turnId' => $record['turnId'] ?? null, 'data' => [
+                        'approvalId' => $approvalId,
+                        'decision' => $decision,
+                        'decidedBy' => $actor,
+                        'optionId' => $option['id'],
+                        'note' => is_string($body['note'] ?? null) ? $body['note'] : null,
+                    ]]);
+                } catch (Throwable $e) {
+                    $this->store->setHitlState($approvalId, 'pending');
+
+                    throw $e;
+                }
+                return [$record, $decision];
+            });
+        } catch (ChatException $e) {
+            if ($e->error === 'approval.expired') {
+                $this->expireApprovals($threadId);
+            }
             throw $e;
         }
         $writeName = $record['stagedWrite'] ?? null;
@@ -1722,6 +1844,16 @@ final class FancyChat
      */
     private function expireApprovals(string $threadId): int
     {
+        $count = $this->locked($threadId, fn (): int => $this->expireApprovalsLocked($threadId));
+        if ($count > 0) {
+            $this->dequeueNext($threadId);
+        }
+
+        return $count;
+    }
+
+    private function expireApprovalsLocked(string $threadId): int
+    {
         foreach ($this->snapshot($threadId)['approvals'] as $a) {
             if ($a['state'] === 'pending' && $this->isPastDeadline($a) && $this->store->claim($a['approvalId'], 'pending', 'expired')) {
                 $this->append($threadId, ['type' => 'approval.withdrawn', 'turnId' => $a['turnId'] ?? null, 'data' => ['approvalId' => $a['approvalId'], 'expired' => true]]);
@@ -1738,10 +1870,6 @@ final class FancyChat
             $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turn['turnId'], 'data' => ['turnId' => $turn['turnId'], 'action' => 'reap', 'reason' => 'approval.expired']]);
             $count++;
         }
-        if ($count > 0) {
-            $this->dequeueNext($threadId);
-        }
-
         return $count;
     }
 
@@ -1765,6 +1893,9 @@ final class FancyChat
         $record = $this->findRecord($this->snapshot($threadId), 'approvals', 'approvalId', $approvalId);
         if ($record === null || ! in_array($record['state'], ['approved', 'edited'], true) || ! Hitl::canDecide($record['decidedBy'] ?? null)) {
             throw new ChatException('approval.undecided', 409);
+        }
+        if (is_string($record['turnId'] ?? null) && ! $this->locked($threadId, fn (): bool => $this->acceptsTurnEvents($threadId, $record['turnId']))) {
+            throw new ChatException('approval.state', 409);
         }
         $write = $this->stagedWrites[$record['stagedWrite'] ?? ''] ?? throw new ChatException('approval.staged-write', 409);
         try {
@@ -1902,31 +2033,43 @@ final class FancyChat
         if (! in_array($mode, ['stop', 'interrupt'], true)) {
             throw new ChatException('cancel.mode', 422);
         }
-        $state = $this->snapshot($threadId);
-        if ($state['turns'] === []) {
-            return CancelOutcome::NO_TURN;
-        }
-        $turn = $this->activeTurn($state);
-        if ($turn === null) {
-            return CancelOutcome::NOT_RUNNING;
-        }
-        if ($this->backend === null || ($this->backend->capabilities()['cancel'] ?? false) !== true) {
-            return CancelOutcome::UNSUPPORTED;
+        $turn = $this->locked($threadId, function () use ($threadId, $actor, $mode): array|string {
+            $state = $this->snapshot($threadId);
+            if ($state['turns'] === []) {
+                return CancelOutcome::NO_TURN;
+            }
+            $turn = $this->activeTurn($state);
+            if ($turn === null) {
+                return CancelOutcome::NOT_RUNNING;
+            }
+            $turnId = $turn['turnId'];
+            if ($turn['state'] !== 'cancelling') {
+                $this->store->index('cancel:'.$turnId, $threadId, 'cancel', $mode);
+                $this->append($threadId, ['type' => 'turn.transition', 'turnId' => $turnId, 'actor' => $actor, 'data' => ['turnId' => $turnId, 'action' => 'cancel']]);
+            }
+            $this->withdrawApprovals($threadId, $turnId, $state);
+            return $turn;
+        });
+        if (is_string($turn)) {
+            return $turn;
         }
         $turnId = $turn['turnId'];
-        if ($turn['state'] !== 'cancelling') {
-            // For the run, which settles the turn when the backend does not confirm the stop.
-            $this->store->index('cancel:'.$turnId, $threadId, 'cancel', $mode);
-            $this->append($threadId, ['type' => 'turn.transition', 'turnId' => $turnId, 'actor' => $actor, 'data' => ['turnId' => $turnId, 'action' => 'cancel']]);
+        try {
+            $outcome = $this->backend === null || ($this->backend->capabilities()['cancel'] ?? false) !== true
+                ? CancelOutcome::UNSUPPORTED
+                : $this->backend->cancel($threadId, $turnId, $mode, (int) $this->cfg('cancel.confirm_wait_ms', 2000));
+        } catch (Throwable $e) {
+            $this->report($e);
+            $outcome = CancelOutcome::UNCERTAIN;
         }
-        $this->withdrawApprovals($threadId, $turnId, $state);
-        $outcome = $this->backend->cancel($threadId, $turnId, $mode, (int) $this->cfg('cancel.confirm_wait_ms', 2000));
         if (! in_array($outcome, CancelOutcome::ALL, true)) {
             $outcome = CancelOutcome::UNCERTAIN;
         }
-        // Nothing of a parked turn is running, so it ends whatever the backend could confirm.
-        if ($outcome === CancelOutcome::OK || $turn['state'] === 'awaiting-human') {
-            $this->settleIfOpen($threadId, $turnId, $mode === 'stop' ? 'cancelled' : 'interrupted');
+        // Even unsupported/throwing transports cannot leave an inactive turn actionable.
+        if ($outcome === CancelOutcome::OK || in_array($turn['state'], ['pending', 'awaiting-human'], true)) {
+            $this->settleCancelled($threadId, $turnId);
+        }
+        if ($this->turnIsSettled($threadId, $turnId)) {
             $this->dequeueNext($threadId);
         }
 
@@ -1967,21 +2110,38 @@ final class FancyChat
         $timeout = max(0, (int) $this->cfg('reaper.timeout_ms', 600000));
         $includeParked = (bool) $this->cfg('reaper.include_parked', false);
         $count = 0;
-        foreach ($this->store->staleThreads($this->now() - $timeout) as $threadId) {
-            $count += $this->expireApprovals($threadId);
-            $state = $this->snapshot($threadId);
-            $before = $count;
-            foreach ($state['turns'] as $turn) {
-                if ($turn['state'] === 'settled' || ($turn['state'] === 'awaiting-human' && ! $includeParked)) {
-                    continue;
+        if ($this->store instanceof ExecutionTickets) {
+            $this->store->expireExecutions($this->now());
+        }
+        $cutoff = $this->now() - $timeout;
+        foreach ($this->store->staleThreads($cutoff) as $threadId) {
+            $ended = $this->locked($threadId, function () use ($threadId, $cutoff, $includeParked): int {
+                $state = $this->snapshot($threadId);
+                $latest = $this->store->after($threadId, max(0, $state['lastSeq'] - 1), 1)[0] ?? null;
+                if ($latest !== null && (self::timestampMs($latest['at']) ?? PHP_INT_MAX) > $cutoff) {
+                    return 0;
                 }
-                // First, so that no decision can still be taken for a turn that is over.
-                $this->withdrawApprovals($threadId, $turn['turnId'], $state);
-                $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turn['turnId'], 'data' => ['turnId' => $turn['turnId'], 'action' => 'reap']]);
-                $count++;
-            }
-            // Only where a turn just ended: what an idle thread left queued long ago stays put.
-            if ($count > $before) {
+                $ended = $this->expireApprovalsLocked($threadId);
+                $state = $this->snapshot($threadId);
+                foreach ($state['turns'] as $turn) {
+                    if ($turn['state'] === 'settled') {
+                        if ($this->store instanceof ExecutionTickets) {
+                            $this->store->retireExecutions($threadId, $turn['turnId']);
+                        }
+                        continue;
+                    }
+                    if ($turn['state'] === 'awaiting-human' && ! $includeParked) {
+                        continue;
+                    }
+                    $this->withdrawApprovals($threadId, $turn['turnId'], $state);
+                    $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turn['turnId'], 'data' => ['turnId' => $turn['turnId'], 'action' => 'reap']]);
+                    $ended++;
+                }
+
+                return $ended;
+            });
+            $count += $ended;
+            if ($ended > 0) {
                 $this->dequeueNext($threadId);
             }
         }

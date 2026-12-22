@@ -425,6 +425,21 @@ Turns run in the queued `RunTurn` job, with `$timeout` and `$tries` from
 have run tools, so a turn that began is never run again, whatever you set). Schedule
 `php artisan fancy-chat:reap` to settle stalled turns.
 
+The built-in stores consume and delete run tickets atomically. A redelivery sees
+no ticket and never re-enters the backend, even when a worker died after running
+a tool. Waiting tickets expire at `queue.ticket_ttl_ms` (one day by default);
+dispatch and the scheduled reaper remove expired and pre-upgrade run rows.
+Settlement removes the turn's cancellation rows too. The reaper must be scheduled
+for an idle installation to collect abandoned tickets. Custom stores can implement
+`FancyChat\Store\ExecutionTickets` to provide the same bounded lifecycle; otherwise
+their existing atomic claim behavior is retained without automatic row deletion.
+
+When upgrading to 0.6.0, stop queue workers, apply the new execution-ticket
+migration, then restart the workers. A pre-upgrade job without a ticket records
+`queue.ticket-missing` instead of running; let the reaper end its abandoned turn,
+then have a person retry if appropriate. Never manufacture a ticket for a possibly
+already-executed job.
+
 ## The optional nudge
 
 With `fancy-chat.nudge.enabled`, each append broadcasts ONLY `{threadId, seq}`
@@ -439,7 +454,7 @@ Every limit lives in `config/fancy-chat.php`: `retention.events`,
 `limits.{event_bytes,part_bytes,part_depth,parts_per_message,queue_length}`,
 `reaper.{timeout_ms,include_parked}`, `cancel.confirm_wait_ms`, `hitl.scope`,
 `typed_approval.{enabled,locale,phrases}`, `undo.{default_ms,max_ms,batch}`,
-`edit_resend.policy`, `nudge.*` and `queue.{connection,name,timeout,tries}`,
+`edit_resend.policy`, `nudge.*` and `queue.{connection,name,timeout,tries,ticket_ttl_ms}`,
 `limits.tool_output_chars`.
 
 ## Develop

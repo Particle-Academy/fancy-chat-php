@@ -360,14 +360,14 @@ it('takes no decision for a turn an older version reaped', function (): void {
     expect(decide('ap_1', 'yes'))->toBe([409, 'approval.state'])->and($write->applied)->toBe([]);
 });
 
-it('still decides an approval of the host after its turn completed', function (): void {
+it('refuses an approval bound by the host to a turn that completed', function (): void {
     chatApp();
     bindHost()->backend(new ScriptedBackend(function (TurnInput $input): iterable {
         chat()->append('t_1', ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo()]]]);
         yield ['type' => 'usage'];
     }));
     http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
-    expect(chat()->snapshot('t_1')['turns'][0]['outcome'])->toBe('completed')->and(decide('ap_1', 'yes'))->toBe([200, null]);
+    expect(chat()->snapshot('t_1')['turns'][0]['outcome'])->toBe('completed')->and(decide('ap_1', 'yes'))->toBe([409, 'approval.state']);
 });
 
 // ---------------------------------------------------------------- what JSON cannot hold
@@ -450,9 +450,9 @@ it('ends a turn whose stop was not confirmed, once its run ends', function (stri
     }, CAN_CANCEL, 'uncertain'));
     http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
     $state = chat()->snapshot('t_1');
-    // What it said before it ended is kept: nobody had confirmed the stop.
+    // Local stop intent discards later output even while remote confirmation is uncertain.
     expect($state['turns'][0])->toMatchArray(['state' => 'settled', 'outcome' => $outcome])
-        ->and(array_column($state['messages'], 'id'))->toContain('still_going')
+        ->and(array_column($state['messages'], 'id'))->not->toContain('still_going')
         ->and($state['approvals'])->toBe([])
         ->and($state['turns'][1]['outcome'])->toBe('completed')
         ->and($state['illegal'])->toBe(0);

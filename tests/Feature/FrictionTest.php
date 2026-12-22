@@ -139,6 +139,7 @@ it('refuses an approval id already used in ANOTHER thread, so a decision can nev
     chatApp();
     bindHost();
     $record = ['approvalId' => 'ap_same', 'title' => 'x', 'options' => [['id' => 'yes', 'kind' => 'allow-once', 'label' => 'Yes']]];
+    chat()->append('t_1', ['type' => 'turn.started', 'data' => ['turnId' => 'u_1']]);
     chat()->append('t_1', ['type' => 'approval.requested', 'turnId' => 'u_1', 'data' => ['approval' => $record]]);
     expect(fn () => chat()->append('t_2', ['type' => 'approval.requested', 'turnId' => 'u_2', 'data' => ['approval' => $record]]))
         ->toThrow(ChatException::class, 'approval.duplicate');
@@ -150,6 +151,7 @@ it('refuses a question id already used in another thread', function (): void {
     chatApp();
     bindHost();
     $q = ['questionId' => 'q_same', 'prompt' => 'Which?', 'fields' => [['id' => 'f', 'type' => 'text', 'required' => true]]];
+    chat()->append('t_1', ['type' => 'turn.started', 'data' => ['turnId' => 'u_1']]);
     chat()->append('t_1', ['type' => 'question.asked', 'turnId' => 'u_1', 'data' => ['question' => $q]]);
     expect(fn () => chat()->append('t_2', ['type' => 'question.asked', 'turnId' => 'u_2', 'data' => ['question' => $q]]))
         ->toThrow(ChatException::class, 'question.duplicate');

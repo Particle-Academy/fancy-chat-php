@@ -11,7 +11,7 @@ use FancyChat\Contract\Projection;
  * In-process store, for tests, demos and single-process hosts. Not shared
  * between processes: use the database driver for queued turns.
  */
-final class MemoryThreadEventStore implements LocksThreads, ThreadEventStore
+final class MemoryThreadEventStore implements ExecutionTickets, LocksThreads, ThreadEventStore
 {
     /** @var array<string, list<array<string, mixed>>> */
     private array $events = [];
@@ -25,7 +25,7 @@ final class MemoryThreadEventStore implements LocksThreads, ThreadEventStore
     /** @var array<string, int> */
     private array $touched = [];
 
-    /** @var array<string, array{thread: string, kind: string, state: string}> */
+    /** @var array<string, array{thread: string, kind: string, state: string, turn?: string, expires?: int}> */
     private array $hitl = [];
 
     /** One process, one thing at a time: there is nobody to lock out. */
@@ -94,6 +94,40 @@ final class MemoryThreadEventStore implements LocksThreads, ThreadEventStore
     public function locate(string $hitlId): ?string
     {
         return $this->hitl[$hitlId]['thread'] ?? null;
+    }
+
+    public function issueExecution(string $ticket, string $threadId, string $turnId, int $expiresAt): void
+    {
+        $this->hitl[$ticket] = ['thread' => $threadId, 'kind' => 'run', 'state' => 'waiting', 'turn' => $turnId, 'expires' => $expiresAt];
+    }
+
+    public function takeExecution(string $ticket, string $threadId, string $turnId, int $nowMs): bool
+    {
+        $row = $this->hitl[$ticket] ?? null;
+        if ($row === null || $row['kind'] !== 'run' || $row['state'] !== 'waiting' || $row['thread'] !== $threadId || ($row['turn'] ?? null) !== $turnId || ($row['expires'] ?? 0) <= $nowMs) {
+            return false;
+        }
+        unset($this->hitl[$ticket]);
+
+        return true;
+    }
+
+    public function retireExecutions(string $threadId, string $turnId): void
+    {
+        foreach ($this->hitl as $id => $row) {
+            if ($row['thread'] === $threadId && (($row['kind'] === 'run' && ($row['turn'] ?? null) === $turnId) || ($row['kind'] === 'cancel' && $id === 'cancel:'.$turnId))) {
+                unset($this->hitl[$id]);
+            }
+        }
+    }
+
+    public function expireExecutions(int $nowMs): void
+    {
+        foreach ($this->hitl as $id => $row) {
+            if ($row['kind'] === 'run' && ($row['expires'] ?? 0) <= $nowMs) {
+                unset($this->hitl[$id]);
+            }
+        }
     }
 
     public function claim(string $hitlId, string $from, string $to): bool

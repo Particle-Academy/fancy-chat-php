@@ -14,7 +14,8 @@ namespace FancyChat\Store;
  * thread, plus a state used ONLY as the in-flight lock; the projection is the
  * source of truth for the record itself). The server claims two more kinds of
  * row there: `run`, a queued job's ticket to run once, and `cancel`, how a
- * person asked to stop a turn.
+ * person asked to stop a turn. The built-in stores implement ExecutionTickets
+ * to consume run rows by deletion and retire execution rows on settlement.
  */
 interface ThreadEventStore
 {

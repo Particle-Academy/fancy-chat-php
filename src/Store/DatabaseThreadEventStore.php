@@ -16,7 +16,7 @@ use Illuminate\Database\DatabaseManager;
  * database for SQLite) and then inserts the event; `(thread_id, seq)` is
  * unique, so two writers can never share a seq and none can skip one.
  */
-final class DatabaseThreadEventStore implements LocksThreads, ThreadEventStore
+final class DatabaseThreadEventStore implements ExecutionTickets, LocksThreads, ThreadEventStore
 {
     public function __construct(private DatabaseManager $db, private ?string $connection = null) {}
 
@@ -115,6 +115,30 @@ final class DatabaseThreadEventStore implements LocksThreads, ThreadEventStore
         $thread = $this->conn()->table('fancy_chat_hitl')->where('hitl_id', $hitlId)->value('thread_id');
 
         return is_string($thread) ? $thread : null;
+    }
+
+    public function issueExecution(string $ticket, string $threadId, string $turnId, int $expiresAt): void
+    {
+        $this->conn()->table('fancy_chat_hitl')->insert(['hitl_id' => $ticket, 'thread_id' => $threadId, 'kind' => 'run', 'state' => 'waiting', 'turn_id' => $turnId, 'expires_at_ms' => $expiresAt]);
+    }
+
+    public function takeExecution(string $ticket, string $threadId, string $turnId, int $nowMs): bool
+    {
+        return $this->conn()->table('fancy_chat_hitl')->where('hitl_id', $ticket)->where('thread_id', $threadId)->where('turn_id', $turnId)
+            ->where('kind', 'run')->where('state', 'waiting')->where('expires_at_ms', '>', $nowMs)->delete() === 1;
+    }
+
+    public function retireExecutions(string $threadId, string $turnId): void
+    {
+        $this->conn()->table('fancy_chat_hitl')->where('thread_id', $threadId)->where(function ($query) use ($turnId): void {
+            $query->where(fn ($q) => $q->where('kind', 'run')->where('turn_id', $turnId))
+                ->orWhere(fn ($q) => $q->where('kind', 'cancel')->where('hitl_id', 'cancel:'.$turnId));
+        })->delete();
+    }
+
+    public function expireExecutions(int $nowMs): void
+    {
+        $this->conn()->table('fancy_chat_hitl')->where('kind', 'run')->where(fn ($q) => $q->whereNull('expires_at_ms')->orWhere('expires_at_ms', '<=', $nowMs))->delete();
     }
 
     public function claim(string $hitlId, string $from, string $to): bool

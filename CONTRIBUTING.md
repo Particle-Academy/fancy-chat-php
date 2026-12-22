@@ -119,8 +119,18 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
 28. **A turn's job runs once.** Each dispatch gets a ticket that `runTurn` claims, so
     a redelivered `RunTurn` job does nothing. Tickets are `fancy_chat_hitl` rows of
     kind `run`: a test that listens for inserts there must check the kind.
+    Built-in stores atomically delete the ticket on claim, scope it to its thread
+    and turn, and collect expired waiting tickets. Missing tickets refuse,
+    including legacy jobs. Settlement retires remaining execution rows; HITL
+    routing rows are never execution cleanup targets.
 29. **A stop always ends the turn**, whatever the backend answered, and what its run
     says afterwards is discarded.
+30. **Backend publication and decision admission recheck the current turn under
+    its thread lock.** Preview and parking callbacks happen first, outside that
+    lock; the held batch and park are published together. A cancelling or terminal
+    turn can publish no approval and admit no decision. A decision already
+    committed before a later stop is not a revocable external transaction: host
+    staged-write callbacks run outside the lock.
 
 ## Known limits
 

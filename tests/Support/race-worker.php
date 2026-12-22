@@ -25,7 +25,7 @@ use Illuminate\Http\Request;
 // The queue takes jobs and runs none: what was dispatched stays to be counted in the log.
 $app = TestApp::boot(['fancy-chat.store' => 'database', 'queue.default' => 'null', 'queue.connections.null' => ['driver' => 'null']], $db);
 $chat = $app->make(FancyChat::class);
-$chat->actor(fn (): array => ['kind' => 'human', 'id' => 'u_1'])->access(fn (): bool => true);
+$chat->clock(fn (): int => 1_763_200_000_000)->actor(fn (): array => ['kind' => 'human', 'id' => 'u_1'])->access(fn (): bool => true);
 $ran = 0;
 $chat->backend(new ScriptedBackend(function (TurnInput $input) use (&$ran): iterable {
     $ran++;
