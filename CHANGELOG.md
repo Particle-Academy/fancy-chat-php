@@ -45,6 +45,11 @@ version number is not a stability promise until 1.0; read the entry.
   represent, or text that is not UTF-8, is refused: `part.shape` or `event.data` (422) for
   a request, a recorded refusal for a backend's event, whose turn now goes on where it
   used to fail. **What to do:** nothing.
+- **BREAKING for some custom backends: `undo.*` and `x-fancy-chat.*` events are the
+  server's.** From a backend they are refused with `backend.type`; an undo window could
+  otherwise look closed while it was open. **What to do:** nothing with `HarnessBackend`.
+  Open an undo with `FancyChat::openUndo()`, and give your own events your own prefix,
+  such as `x-acme.`.
 
 ## [0.6.0] - 2026-12-19
 

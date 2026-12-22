@@ -54,6 +54,8 @@ final class FancyChat
         'approval.decided', 'approval.applied', 'approval.withdrawn', 'question.answered',
         // Quick replies come only from the server's generator, after its checks.
         'suggestions.updated',
+        // The host opens an undo window; its timer or a person closes it.
+        'undo.opened', 'undo.committed', 'undo.reverted',
     ];
 
     private ?Closure $actorResolver = null;
@@ -1217,7 +1219,7 @@ final class FancyChat
             return;
         }
         $type = $raw['type'] ?? null;
-        if (! Envelope::isEventType($type) || in_array($type, self::BACKEND_FORBIDDEN, true)) {
+        if (! Envelope::isEventType($type) || in_array($type, self::BACKEND_FORBIDDEN, true) || str_starts_with($type, 'x-fancy-chat.')) {
             $refuse('backend.type', $type);
 
             return;

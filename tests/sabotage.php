@@ -220,7 +220,7 @@ $mutations = [
     ['qr: sanitize takes non-strings', 'src/Contract/Suggestions.php', "if (! is_string(\$item) || ! mb_check_encoding(\$item, 'UTF-8')) {", "if (\$item === null) {"],
     // Quick replies: the server.
     ['qr: on by default', 'config/fancy-chat.php', "    'suggestions' => [\n        'enabled' => false,", "    'suggestions' => [\n        'enabled' => true,"],
-    ['qr: a backend may emit suggestions', 'src/FancyChat.php', "        'suggestions.updated',\n    ];", '    ];'],
+    ['qr: a backend may emit suggestions', 'src/FancyChat.php', "        'suggestions.updated',\n        // The", '        // The'],
     ['qr: offered while switched off', 'src/FancyChat.php', "        if (\$this->cfg('suggestions.enabled', false) !== true || ! \$this->backend instanceof SuggestsReplies) {", "        if (! \$this->backend instanceof SuggestsReplies) {"],
     ['qr: generated while switched off', 'src/FancyChat.php', "            if (\$this->cfg('suggestions.enabled', false) !== true || ! \$backend instanceof SuggestsReplies) {", "            if (! \$backend instanceof SuggestsReplies) {"],
     ['qr: every mode gets them', 'src/FancyChat.php', ' || ! in_array($mode, $modes, true)', ''],
@@ -260,6 +260,8 @@ $mutations = [
     ['a reaped turn keeps its approvals', 'src/FancyChat.php', "                \$this->withdrawApprovals(\$threadId, \$turn['turnId'], \$state);\n                \$this->append", "                \$this->append"],
     ['a decision for a turn reaped before', 'src/FancyChat.php', " || (\$turn !== null && \$turn['state'] === 'settled' && \$turn['reason'] === 'stalled')", ''],
     ['what JSON cannot hold weighs nothing', 'src/Contract/Json.php', "return \$json === false ? null : strlen(\$json);", "return \$json === false && json_last_error() === JSON_ERROR_DEPTH ? null : strlen((string) \$json);"],
+    ['a backend commits an undo', 'src/FancyChat.php', "        'undo.opened', 'undo.committed', 'undo.reverted',\n", ''],
+    ["a backend writes the server's extension events", 'src/FancyChat.php', " || str_starts_with(\$type, 'x-fancy-chat.')", ''],
 ];
 
 $failed = [];

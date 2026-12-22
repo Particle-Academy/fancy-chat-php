@@ -392,3 +392,28 @@ it('refuses a backend event JSON cannot hold and carries on', function (string $
         ->and(chat()->snapshot('t_1')['turns'][0]['outcome'])->toBe('completed')
         ->and(count(array_filter(pollAll('t_1'), fn (array $e): bool => $e['type'] === 'usage')))->toBe(1);
 })->with('stores');
+
+// ---------------------------------------------------------------- events of the server
+
+it('refuses the server\'s own events from a backend', function (string $type): void {
+    chatApp();
+    $chat = bindHost();
+    $chat->undoable('mail', new class implements \FancyChat\Undoable
+    {
+        public function commit(string $actionId, string $threadId): void {}
+
+        public function revert(string $actionId, string $threadId): void {}
+    });
+    $id = $chat->openUndo('t_1', 'mail', 'Sent');
+    $chat->backend(new ScriptedBackend(fn (): array => [['type' => $type, 'data' => ['actionId' => $id]]]));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hi'), 'human:u_1');
+    expect(refusals())->toBe([$type.' backend.type'])->and(chat()->snapshot('t_1')['undos'][0]['state'])->toBe('open')
+        ->and(http('POST', "/fancy-chat/undo/{$id}/revert", [], 'human:u_1')['status'])->toBe(200);
+})->with(['undo.opened', 'undo.committed', 'undo.reverted', 'x-fancy-chat.refused', 'x-fancy-chat.typed-decision']);
+
+it('still takes a backend\'s own extension events', function (): void {
+    chatApp();
+    bindHost()->backend(new ScriptedBackend(fn (): array => [['type' => 'x-fancy-chat-prism.note'], ['type' => 'x-acme.note']]));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hi'), 'human:u_1');
+    expect(refusals())->toBe([]);
+});
