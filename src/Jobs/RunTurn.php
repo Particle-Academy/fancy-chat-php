@@ -25,20 +25,25 @@ final class RunTurn implements ShouldQueue
     public int $timeout;
 
     /**
-     * Attempts (`fancy-chat.queue.tries`, default 1). A turn that fails part way may
-     * already have run tools, so it is not retried unless the host opts in.
+     * Attempts (`fancy-chat.queue.tries`, default 1). They cover a worker that dies
+     * before it takes the job. A turn that began is never run again, whatever this
+     * says: it may already have run tools. The reaper ends it.
      */
     public int $tries;
 
+    /** Lets the job run once. Null on a job an older version queued. */
+    public ?string $ticket = null;
+
     /** @param  array<string, mixed>  $input  a TurnInput as an array */
-    public function __construct(public array $input)
+    public function __construct(public array $input, ?string $ticket = null)
     {
+        $this->ticket = $ticket;
         $this->timeout = max(1, (int) config('fancy-chat.queue.timeout', 600));
         $this->tries = max(1, (int) config('fancy-chat.queue.tries', 1));
     }
 
     public function handle(FancyChat $chat): void
     {
-        $chat->runTurn(TurnInput::fromArray($this->input));
+        $chat->runTurn(TurnInput::fromArray($this->input), $this->ticket);
     }
 }

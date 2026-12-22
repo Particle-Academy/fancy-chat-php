@@ -73,3 +73,24 @@ it('starts one queued message when several processes end the turn before it', fu
         expect(count($open))->toBe(1, "thread {$n}");
     }
 });
+
+it('runs a job once however often the queue delivers it', function (string $kind): void {
+    $answers = race('job', function (string $db) use ($kind): void {
+        Queue::fake();
+        for ($n = 0; $n < ROUNDS; $n++) {
+            bindHost()->backend(asking([['approvalId' => "ap_{$n}"]]));
+            http('POST', "/fancy-chat/threads/t_{$n}/messages", textMessage('go'), 'human:u_1');
+            $job = Queue::pushed(RunTurn::class)->last();
+            if ($kind === 'resume') {
+                $job->handle(chat());
+                expect(decide("ap_{$n}", 'yes'))->toBe([200, null]);
+                $job = Queue::pushed(RunTurn::class)->last();
+            }
+            file_put_contents("{$db}.job{$n}", serialize($job));
+        }
+    });
+    foreach ($answers as $n => $answer) {
+        expect(array_sum($answer))->toBe(1, "thread {$n}")->and(chat()->snapshot("t_{$n}")['turns'][0]['outcome'])->toBe('completed')
+            ->and(chat()->snapshot("t_{$n}")['illegal'])->toBe(0);
+    }
+})->with(['message', 'resume']);

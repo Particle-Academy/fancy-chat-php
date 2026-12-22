@@ -65,7 +65,7 @@ it('ChatTurnParking runs BEFORE the approval is indexed, so evidence a host reco
         $evidence = true;
     });
     DB::listen(function ($query) use (&$evidence, &$evidenceAtInsert): void {
-        if (str_starts_with(strtolower($query->sql), 'insert') && str_contains($query->sql, 'fancy_chat_hitl')) {
+        if (str_starts_with(strtolower($query->sql), 'insert') && str_contains($query->sql, 'fancy_chat_hitl') && in_array('approval', $query->bindings, true)) {
             $evidenceAtInsert ??= $evidence;
         }
     });

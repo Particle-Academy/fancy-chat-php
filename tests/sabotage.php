@@ -174,7 +174,7 @@ $mutations = [
     ['duplicate approval ids allowed', 'src/FancyChat.php', "        if (\$this->store->locate(\$a['approvalId']) !== null) {\n            return [null, 'approval.duplicate'];", "        if (false) {\n            return [null, 'approval.duplicate'];"],
     ['duplicate question ids allowed', 'src/FancyChat.php', "        if (\$this->store->locate(\$q['questionId']) !== null) {\n            return [null, 'question.duplicate'];", "        if (false) {\n            return [null, 'question.duplicate'];"],
     ['host previews trusted as agent', 'src/FancyChat.php', "\$v = Parts::validateList(\$preview, \$origin, \$this->partLimits());", "\$v = Parts::validateList(\$preview, 'server', \$this->partLimits());"],
-    ['resume carries only the last approval', 'src/FancyChat.php', "\$this->dispatch(new TurnInput(\$threadId, \$turnId, 'resume', null, [], \$approval, \$question, \$approvals, \$questions));", "\$this->dispatch(new TurnInput(\$threadId, \$turnId, 'resume', null, [], \$approval, \$question, \$approval === null ? [] : [\$approval], \$questions));"],
+    ['resume carries only the last approval', 'src/FancyChat.php', "return new TurnInput(\$threadId, \$turnId, 'resume', null, [], \$approval, \$question, \$approvals, \$questions);", "return new TurnInput(\$threadId, \$turnId, 'resume', null, [], \$approval, \$question, \$approval === null ? [] : [\$approval], \$questions);"],
     ['resume carries other turns', 'src/FancyChat.php', "fn (array \$a): bool => (\$a['turnId'] ?? null) === \$turnId && in_array(", 'fn (array $a): bool => in_array('],
     ['queued input loses approvals', 'src/Backend/TurnInput.php', "\$a['approvals'] ?? [], \$a['questions'] ?? []);", '[], []);'],
     ['RunTurn timeout ignores config', 'src/Jobs/RunTurn.php', "\$this->timeout = max(1, (int) config('fancy-chat.queue.timeout', 600));", '$this->timeout = 600;'],
@@ -277,7 +277,8 @@ $mutations = [
     ['a line break ends a part kind', 'src/Contract/Parts.php', "[a-z0-9._-]*\$/D'", "[a-z0-9._-]*\$/'"],
     ['two messages at once start two turns', 'src/FancyChat.php', "if (! \$this->store instanceof LocksThreads || \$this->heldNudges !== null) {", 'if (true) {'],
     ['a nudge before the commit', 'src/FancyChat.php', "        if (\$this->heldNudges !== null) {\n            \$this->heldNudges[] = \$seq;\n\n            return;\n        }\n", ''],
-    ['the store lets others in', 'src/Store/DatabaseThreadEventStore.php', "            \$c->table('fancy_chat_threads')->where('thread_id', \$threadId)->update(['last_seq' => \$c->raw('last_seq')]);\n", ''],
+    ['a job runs as often as it is delivered', 'src/FancyChat.php', "if (\$ticket !== null && ! \$this->store->claim(\$ticket, 'waiting', 'taken')) {", 'if (false) {'],
+    ['a job forgets its ticket', 'src/Jobs/RunTurn.php', "        \$this->ticket = \$ticket;\n", ''],
 ];
 
 $failed = [];

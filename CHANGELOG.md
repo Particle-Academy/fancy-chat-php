@@ -65,6 +65,14 @@ version number is not a stability promise until 1.0; read the entry.
   is guarded the same way. **What to do:** nothing with the stores of this package. A store
   of your own keeps working; implement the new `FancyChat\Store\LocksThreads` in it to get
   the same guarantee.
+- **A turn runs once, however often the queue delivers its job.** With `queue.tries` above
+  1, a job delivered again while the first was still running resumed the same turn twice,
+  and its approved tools could run twice. The same holds for two people who decide a
+  turn's last two approvals at the same moment. **What to do:** nothing. `queue.tries`
+  now only covers a worker that dies before it takes the job; a resumed turn whose worker
+  dies later is ended by `fancy-chat:reap`, as a new turn's always was. If a test of yours
+  watches inserts into `fancy_chat_hitl`, look for the kind `approval`: queued jobs have a
+  row there too.
 
 ## [0.6.0] - 2026-12-19
 

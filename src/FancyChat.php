@@ -969,7 +969,9 @@ final class FancyChat
 
     private function dispatch(TurnInput $input): void
     {
-        $job = new RunTurn($input->toArray());
+        $ticket = 'run:'.bin2hex(random_bytes(16));
+        $this->store->index($ticket, $input->threadId, 'run', 'waiting');
+        $job = new RunTurn($input->toArray(), $ticket);
         if ($this->cfg('queue.connection') !== null) {
             $job->onConnection($this->cfg('queue.connection'));
         }
@@ -981,10 +983,14 @@ final class FancyChat
 
     /**
      * Runs one turn on the backend, appending each event it yields after the
-     * contract's checks. Called by the RunTurn job.
+     * contract's checks. Called by the RunTurn job, whose ticket lets it run once
+     * however often the queue delivers it.
      */
-    public function runTurn(TurnInput $input): void
+    public function runTurn(TurnInput $input, ?string $ticket = null): void
     {
+        if ($ticket !== null && ! $this->store->claim($ticket, 'waiting', 'taken')) {
+            return;
+        }
         $threadId = $input->threadId;
         $turnId = $input->turnId;
         $state = $this->snapshot($threadId);
@@ -1814,24 +1820,34 @@ final class FancyChat
         if ($turnId === null) {
             return;
         }
-        $state = $this->snapshot($threadId);
-        $turn = null;
-        foreach ($state['turns'] as $t) {
-            if ($t['turnId'] === $turnId) {
-                $turn = $t;
-            }
+        // One step: two people deciding the last two approvals at once resume the turn once.
+        $input = $this->locked($threadId, fn (): ?TurnInput => $this->resumption($threadId, $turnId, $approval, $question));
+        if ($input !== null) {
+            $this->dispatch($input);
         }
+    }
+
+    /**
+     * Moves a parked turn that waits for nobody any more back to running.
+     *
+     * @param  array<string, mixed>|null  $approval
+     * @param  array<string, mixed>|null  $question
+     */
+    private function resumption(string $threadId, string $turnId, ?array $approval, ?array $question): ?TurnInput
+    {
+        $state = $this->snapshot($threadId);
+        $turn = $this->findRecord($state, 'turns', 'turnId', $turnId);
         if ($turn === null || $turn['state'] !== 'awaiting-human') {
-            return;
+            return null;
         }
         foreach ($state['approvals'] as $a) {
             if (($a['turnId'] ?? null) === $turnId && in_array($a['state'], ['pending', 'deciding'], true)) {
-                return;
+                return null;
             }
         }
         foreach ($state['questions'] as $q) {
             if (($q['turnId'] ?? null) === $turnId && $q['state'] === 'open') {
-                return;
+                return null;
             }
         }
         $this->append($threadId, ['type' => 'turn.transition', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'resume']]);
@@ -1839,7 +1855,8 @@ final class FancyChat
         // the order they were raised: a backend that parked on several needs them all.
         $approvals = array_values(array_filter($state['approvals'], fn (array $a): bool => ($a['turnId'] ?? null) === $turnId && in_array($a['state'], self::DECIDED_APPROVAL, true)));
         $questions = array_values(array_filter($state['questions'], fn (array $q): bool => ($q['turnId'] ?? null) === $turnId && $q['state'] === 'answered'));
-        $this->dispatch(new TurnInput($threadId, $turnId, 'resume', null, [], $approval, $question, $approvals, $questions));
+
+        return new TurnInput($threadId, $turnId, 'resume', null, [], $approval, $question, $approvals, $questions);
     }
 
     /**

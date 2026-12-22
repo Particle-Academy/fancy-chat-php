@@ -419,7 +419,7 @@ refused (`409 approval.duplicate`), because decisions are routed by id.
 
 Turns run in the queued `RunTurn` job, with `$timeout` and `$tries` from
 `queue.timeout` (600 s) and `queue.tries` (1: a turn that failed part way may already
-have run tools, so it is not retried unless you opt in). Schedule
+have run tools, so a turn that began is never run again, whatever you set). Schedule
 `php artisan fancy-chat:reap` to settle stalled turns.
 
 ## The optional nudge

@@ -134,7 +134,7 @@ return [
     'queue' => [
         'connection' => null,
         'name' => null,
-        /* RunTurn: seconds one turn may take, and attempts (a retried turn may re-run tools). */
+        /* RunTurn: seconds one turn may take, and attempts to start it. A turn that began is never run twice. */
         'timeout' => 600,
         'tries' => 1,
     ],

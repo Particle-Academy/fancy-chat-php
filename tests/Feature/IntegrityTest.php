@@ -568,3 +568,30 @@ it('nudges only for what other processes can already read', function (): void {
     $last = chat()->store()->lastSeq('t_1');
     expect($seen->getArrayCopy())->toBe(array_map(fn (int $seq): array => [$seq, 0], range(1, $last)));
 });
+
+// ---------------------------------------------------------------- two people at once
+
+it('resumes a turn once when its last two approvals are decided at the same moment', function (): void {
+    chatApp(['fancy-chat.store' => 'database']);
+    \Illuminate\Support\Facades\Queue::fake();
+    bindHost()->backend(asking([['approvalId' => 'ap_1'], ['approvalId' => 'ap_2']]));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    \Illuminate\Support\Facades\Queue::pushed(\FancyChat\Jobs\RunTurn::class)->first()->handle(chat());
+
+    $turn = chat()->snapshot('t_1')['turns'][0]['turnId'];
+    // Another process has recorded the decision on ap_2, and resumes the turn just as this one is about to.
+    $human = ['kind' => 'human', 'id' => 'u_2'];
+    chat()->append('t_1', ['type' => 'approval.decided', 'actor' => $human, 'data' => ['approvalId' => 'ap_2', 'decision' => 'approve', 'decidedBy' => $human, 'optionId' => 'yes']]);
+    $step = 0;
+    \Illuminate\Support\Facades\DB::listen(function ($query) use (&$step, $turn): void {
+        if ($step === 0 && str_starts_with($query->sql, 'update "fancy_chat_hitl"') && in_array('approved', $query->bindings, true)) {
+            $step = 1;
+        } elseif ($step === 1 && str_starts_with($query->sql, 'insert') && str_contains($query->sql, 'fancy_chat_threads')) {
+            $step = 2;
+            chat()->append('t_1', ['type' => 'turn.transition', 'data' => ['turnId' => $turn, 'action' => 'resume']]);
+        }
+    });
+    expect(decide('ap_1', 'yes'))->toBe([200, null])->and($step)->toBe(2);
+    $resumes = array_filter(chat()->store()->after('t_1', 0, 100), fn (array $e): bool => ($e['data']['action'] ?? null) === 'resume');
+    expect(count($resumes))->toBe(1);
+});

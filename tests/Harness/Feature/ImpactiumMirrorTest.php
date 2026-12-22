@@ -42,7 +42,7 @@ it('an approval is not published until the run\'s stream is exhausted (where Har
     $exhausted = false;
     $atInsert = null;
     DB::listen(function ($q) use (&$exhausted, &$atInsert): void {
-        if (str_starts_with(strtolower($q->sql), 'insert') && str_contains($q->sql, 'fancy_chat_hitl')) {
+        if (str_starts_with(strtolower($q->sql), 'insert') && str_contains($q->sql, 'fancy_chat_hitl') && in_array('approval', $q->bindings, true)) {
             $atInsert ??= $exhausted;
         }
     });
@@ -65,7 +65,7 @@ it('a decision during approval publication resumes the turn after it parks', fun
     $decided = false;
     $status = null;
     DB::listen(function ($q) use (&$decided, &$status): void {
-        if (! $decided && str_starts_with(strtolower($q->sql), 'insert') && str_contains($q->sql, 'fancy_chat_hitl')) {
+        if (! $decided && str_starts_with(strtolower($q->sql), 'insert') && str_contains($q->sql, 'fancy_chat_hitl') && in_array('approval', $q->bindings, true)) {
             $decided = true;
             $approval = chat()->snapshot('t_1')['approvals'][0]['approvalId'];
             $status = http('POST', "/fancy-chat/approvals/{$approval}/decision", ['optionId' => 'allow'])['status'];

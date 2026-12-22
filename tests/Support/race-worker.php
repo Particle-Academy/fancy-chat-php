@@ -44,7 +44,6 @@ $do = [
     'dequeue' => function (int $n) use ($chat): string {
         return $chat->cancel(new Request, "t_{$n}", ['mode' => 'stop']);
     },
-    'decide' => fn (int $n): string => $chat->decide(new Request, "ap_{$n}_{$worker}", ['optionId' => 'yes'])['approval']['state'],
     'raise' => function (int $n) use ($chat, $worker, $options): string {
         $chat->append("t_{$n}_{$worker}", ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => "ap_{$n}", 'title' => 'x', 'options' => $options]]]);
 

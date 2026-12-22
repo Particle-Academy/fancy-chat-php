@@ -36,7 +36,7 @@ it('a decision made while the approval is being published resumes the turn once 
     $decided = false;
     $status = null;
     DB::listen(function ($query) use (&$decided, &$status): void {
-        if (! $decided && str_starts_with(strtolower($query->sql), 'insert') && str_contains($query->sql, 'fancy_chat_hitl')) {
+        if (! $decided && str_starts_with(strtolower($query->sql), 'insert') && str_contains($query->sql, 'fancy_chat_hitl') && in_array('approval', $query->bindings, true)) {
             $decided = true;
             $approval = chat()->snapshot('t_1')['approvals'][0]['approvalId'];
             $status = http('POST', "/fancy-chat/approvals/{$approval}/decision", ['optionId' => 'approve'], 'human:u_1')['status'];
