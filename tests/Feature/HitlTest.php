@@ -198,7 +198,8 @@ it('reports every cancel outcome', function (): void {
     }, ['steering' => false, 'cancel' => true, 'approvals' => false], 'uncertain'));
     http('POST', '/fancy-chat/threads/t_2/messages', textMessage('hi'), 'human:u_1');
     expect(http('POST', '/fancy-chat/threads/t_2/cancel', ['mode' => 'interrupt'], 'human:u_1')['body'])->toBe(['outcome' => 'uncertain']);
-    expect(chat()->snapshot('t_2')['turns'][0]['state'])->toBe('cancelling');
+    // Nothing of a parked turn is running, so it ends whatever the backend could confirm.
+    expect(chat()->snapshot('t_2')['turns'][0])->toMatchArray(['state' => 'settled', 'outcome' => 'interrupted']);
 
     chatApp();
     bindHost()->backend(new ScriptedBackend(function () {

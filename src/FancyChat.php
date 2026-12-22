@@ -739,7 +739,7 @@ final class FancyChat
                 $settle = $this->backend->cancel($threadId, $turnId, 'stop', (int) $this->cfg('cancel.confirm_wait_ms', 2000)) === CancelOutcome::OK;
             }
             if ($settle) {
-                $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'cancelled']]);
+                $this->settleIfOpen($threadId, $turnId, 'cancelled');
             }
         }
     }
@@ -954,6 +954,13 @@ final class FancyChat
         if ($turn === null || $this->backend === null) {
             return;
         }
+        if ($turn['state'] === 'cancelling') {
+            // Stopped before this job began: there is no run to wait for.
+            $this->settleCancelled($threadId, $turnId);
+            $this->dequeueNext($threadId);
+
+            return;
+        }
         if ($input->kind === 'message') {
             if ($turn['state'] !== 'pending') {
                 return;
@@ -970,13 +977,25 @@ final class FancyChat
         // decision made DURING it (queue-and-resume), never re-delivers an old one.
         $decidedBefore = $this->decidedIds($state, $turnId);
         $current = 'running';
+        // How something else ended the turn while this run went on: a stop, or the reaper.
+        $ended = null;
+        $seen = $state['lastSeq'];
         try {
             foreach ($this->backend->start($input) as $raw) {
+                $ended = $this->watchTurn($threadId, $turnId, $seen, $current) ?? $ended;
+                if ($ended === 'reap') {
+                    break;
+                }
+                if ($ended !== null) {
+                    // It was told to stop and does so in its own time. Nothing it still says counts.
+                    continue;
+                }
                 $this->appendFromBackend($threadId, $turnId, $raw, $current);
                 if ($current === 'settled') {
                     break;
                 }
             }
+            $ended = $this->watchTurn($threadId, $turnId, $seen, $current) ?? $ended;
             if ($current === 'running') {
                 $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'finish']]);
                 $current = 'settled';
@@ -984,15 +1003,22 @@ final class FancyChat
         } catch (Throwable $e) {
             // The exception text may carry anything the provider said; it is logged, never stored.
             $this->report($e);
+            $ended = $this->watchTurn($threadId, $turnId, $seen, $current) ?? $ended;
             if ($current === 'running') {
                 $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'fail', 'reason' => 'backend.error']]);
                 $current = 'settled';
             }
         }
 
+        if ($current === 'cancelling') {
+            // A stop the backend did not confirm: the run has ended now, so the turn has too.
+            $this->settleCancelled($threadId, $turnId);
+            $current = 'settled';
+        }
+
         // A turn that ended without parking never publishes what it held: there is no
         // run left to resume, so an approval of it could only mislead.
-        foreach ($this->heldHitl[$turnId] ?? [] as $held) {
+        foreach ($ended === null ? $this->heldHitl[$turnId] ?? [] : [] as $held) {
             $this->append($threadId, ['type' => 'x-fancy-chat.refused', 'turnId' => $turnId, 'data' => ['type' => $held['type'], 'error' => $held['type'] === 'approval.requested' ? 'approval.unparked' : 'question.unparked']]);
         }
         unset($this->heldHitl[$turnId], $this->agentMessages[$threadId]);
@@ -1008,6 +1034,51 @@ final class FancyChat
             // turn is on its way: quick replies can never delay either.
             $this->offerSuggestions($threadId, $turnId);
         }
+    }
+
+    /**
+     * What others appended about this turn since the run last looked: a stop moves
+     * `$current` to `cancelling`, an end to `settled`.
+     *
+     * @return string|null the action that ended the turn, when something else ended it
+     */
+    private function watchTurn(string $threadId, string $turnId, int &$seen, string &$current): ?string
+    {
+        while ($current !== 'settled' && ($page = $this->store->after($threadId, $seen, 1000)) !== []) {
+            foreach ($page as $event) {
+                $seen = $event['seq'];
+                $action = $event['data']['action'] ?? null;
+                if (($event['data']['turnId'] ?? null) !== $turnId || ! is_string($action)) {
+                    continue;
+                }
+                if ($event['type'] === 'turn.transition' && $action === 'cancel' && Machines::turn($current, $action)['ok']) {
+                    $current = 'cancelling';
+                } elseif ($event['type'] === 'turn.transition' && $action === 'resume' && $current === 'awaiting-human') {
+                    // Another run has the turn from here on.
+                    $current = 'resumed';
+                } elseif ($event['type'] === 'turn.settled' && Machines::turn($current, $action)['ok']) {
+                    $current = 'settled';
+
+                    return $action;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function settleIfOpen(string $threadId, string $turnId, string $action): void
+    {
+        if (! $this->turnIsSettled($threadId, $turnId)) {
+            $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => $action]]);
+        }
+    }
+
+    /** Settles a turn that was being stopped, by how the person asked. */
+    private function settleCancelled(string $threadId, string $turnId): void
+    {
+        $this->withdrawApprovals($threadId, $turnId, $this->snapshot($threadId));
+        $this->settleIfOpen($threadId, $turnId, $this->store->claim('cancel:'.$turnId, 'interrupt', 'done') ? 'interrupted' : 'cancelled');
     }
 
     // ---------------------------------------------------------- quick replies
@@ -1752,6 +1823,8 @@ final class FancyChat
         }
         $turnId = $turn['turnId'];
         if ($turn['state'] !== 'cancelling') {
+            // For the run, which settles the turn when the backend does not confirm the stop.
+            $this->store->index('cancel:'.$turnId, $threadId, 'cancel', $mode);
             $this->append($threadId, ['type' => 'turn.transition', 'turnId' => $turnId, 'actor' => $actor, 'data' => ['turnId' => $turnId, 'action' => 'cancel']]);
         }
         $this->withdrawApprovals($threadId, $turnId, $state);
@@ -1759,8 +1832,9 @@ final class FancyChat
         if (! in_array($outcome, CancelOutcome::ALL, true)) {
             $outcome = CancelOutcome::UNCERTAIN;
         }
-        if ($outcome === CancelOutcome::OK) {
-            $this->append($threadId, ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => $mode === 'stop' ? 'cancelled' : 'interrupted']]);
+        // Nothing of a parked turn is running, so it ends whatever the backend could confirm.
+        if ($outcome === CancelOutcome::OK || $turn['state'] === 'awaiting-human') {
+            $this->settleIfOpen($threadId, $turnId, $mode === 'stop' ? 'cancelled' : 'interrupted');
             $this->dequeueNext($threadId);
         }
 

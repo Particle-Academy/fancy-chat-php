@@ -417,3 +417,111 @@ it('still takes a backend\'s own extension events', function (): void {
     http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hi'), 'human:u_1');
     expect(refusals())->toBe([]);
 });
+
+// ---------------------------------------------------------------- stopping
+
+function stop(string $mode = 'stop'): mixed
+{
+    return http('POST', '/fancy-chat/threads/t_1/cancel', ['mode' => $mode], 'human:u_1')['body']['outcome'] ?? null;
+}
+
+function said(string $id): array
+{
+    return ['type' => 'message.created', 'data' => ['message' => ['id' => $id, 'role' => 'assistant', 'parts' => textMessage($id)['parts']]]];
+}
+
+const CAN_CANCEL = ['steering' => false, 'cancel' => true, 'approvals' => true];
+
+it('ends a turn whose stop was not confirmed, once its run ends', function (string $mode, string $outcome, string $end): void {
+    chatApp();
+    $runs = 0;
+    bindHost()->backend(new ScriptedBackend(function () use (&$runs, $mode, $end): iterable {
+        if (++$runs > 1) {
+            return;
+        }
+        http('POST', '/fancy-chat/threads/t_1/messages', textMessage('next'), 'human:u_1');
+        expect(stop($mode))->toBe('uncertain');
+        yield said('still_going');
+        yield ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo()]]];
+        if ($end === 'throws') {
+            throw new RuntimeException('down');
+        }
+        yield ['type' => $end === 'parks' ? 'turn.transition' : 'turn.settled', 'data' => ['action' => $end === 'parks' ? 'park' : 'finish']];
+    }, CAN_CANCEL, 'uncertain'));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    $state = chat()->snapshot('t_1');
+    // What it said before it ended is kept: nobody had confirmed the stop.
+    expect($state['turns'][0])->toMatchArray(['state' => 'settled', 'outcome' => $outcome])
+        ->and(array_column($state['messages'], 'id'))->toContain('still_going')
+        ->and($state['approvals'])->toBe([])
+        ->and($state['turns'][1]['outcome'])->toBe('completed')
+        ->and($state['illegal'])->toBe(0);
+})->with(['stop' => ['stop', 'cancelled'], 'interrupt' => ['interrupt', 'interrupted']])->with(['finishes', 'parks', 'throws']);
+
+it('shows nothing a run says after its stop was confirmed', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store]);
+    $ended = false;
+    bindHost()->backend(new ScriptedBackend(function () use (&$ended): iterable {
+        yield said('before');
+        expect(stop())->toBe('ok');
+        yield said('late');
+        yield ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo()]]];
+        yield ['type' => 'turn.transition', 'data' => ['action' => 'park']];
+        $ended = true;
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    $state = chat()->snapshot('t_1');
+    $events = chat()->store()->after('t_1', 0, 100);
+    expect(array_slice(array_column($state['messages'], 'id'), 1))->toBe(['before'])->and($state['approvals'])->toBe([])
+        ->and(end($events)['type'])->toBe('turn.settled')->and($state['turns'][0]['outcome'])->toBe('cancelled')
+        // The backend stops in its own time and is let to finish.
+        ->and($ended)->toBeTrue()->and($state['illegal'])->toBe(0);
+})->with('stores');
+
+it('lets go of a run whose turn was reaped', function (): void {
+    chatApp(['fancy-chat.reaper.timeout_ms' => 1000]);
+    $on = false;
+    bindHost()->backend(new ScriptedBackend(function () use (&$on): iterable {
+        tick(1000);
+        chat()->reap();
+        yield said('late');
+        $on = true;
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    expect($on)->toBeFalse()->and(count(chat()->snapshot('t_1')['messages']))->toBe(1);
+});
+
+it('ends a parked turn on a stop, and reports whatever the backend answers', function (string $answer): void {
+    chatApp();
+    $inputs = [];
+    bindHost()->backend(new ScriptedBackend(function (TurnInput $input) use (&$inputs): iterable {
+        $inputs[] = $input;
+        if (count($inputs) === 1) {
+            yield ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo()]]];
+            yield ['type' => 'turn.transition', 'data' => ['action' => 'park']];
+        }
+    }, CAN_CANCEL, $answer));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('next'), 'human:u_1');
+    expect(stop())->toBe($answer);
+    $state = chat()->snapshot('t_1');
+    expect($state['turns'][0]['outcome'])->toBe('cancelled')->and($state['approvals'][0]['state'])->toBe('withdrawn')
+        ->and($state['turns'][1]['outcome'])->toBe('completed')->and($state['illegal'])->toBe(0);
+})->with(['ok', 'uncertain', 'not-running', 'no-turn', 'refused']);
+
+it('ends a turn that was stopped before its job began', function (): void {
+    chatApp();
+    Illuminate\Support\Facades\Queue::fake();
+    $runs = 0;
+    bindHost()->backend(new ScriptedBackend(function () use (&$runs): iterable {
+        $runs++;
+
+        return [];
+    }, CAN_CANCEL, 'not-running'));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('next'), 'human:u_1');
+    expect(stop())->toBe('not-running');
+    Illuminate\Support\Facades\Queue::pushed(FancyChat\Jobs\RunTurn::class)->first()->handle(chat());
+    $turns = chat()->snapshot('t_1')['turns'];
+    expect($runs)->toBe(0)->and($turns[0]['outcome'])->toBe('cancelled')->and($turns[1]['state'])->toBe('pending');
+});

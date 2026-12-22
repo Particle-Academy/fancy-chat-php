@@ -50,6 +50,13 @@ version number is not a stability promise until 1.0; read the entry.
   otherwise look closed while it was open. **What to do:** nothing with `HarnessBackend`.
   Open an undo with `FancyChat::openUndo()`, and give your own events your own prefix,
   such as `x-acme.`.
+- **A stopped turn always ends, and nothing it says afterwards is shown.** When the
+  backend could not confirm a stop, the turn stayed `cancelling`; now it settles as
+  `cancelled` or `interrupted` when its run ends, and the next queued message starts. A
+  parked turn has nothing running, so a stop ends it at once, whatever `outcome` reports. Once a
+  stop is confirmed, what the run still emits is discarded; a run whose turn was reaped is
+  let go. A thread already stuck in `cancelling` is ended by `fancy-chat:reap`. **What to
+  do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 

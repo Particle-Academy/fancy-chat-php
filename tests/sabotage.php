@@ -262,6 +262,15 @@ $mutations = [
     ['what JSON cannot hold weighs nothing', 'src/Contract/Json.php', "return \$json === false ? null : strlen(\$json);", "return \$json === false && json_last_error() === JSON_ERROR_DEPTH ? null : strlen((string) \$json);"],
     ['a backend commits an undo', 'src/FancyChat.php', "        'undo.opened', 'undo.committed', 'undo.reverted',\n", ''],
     ["a backend writes the server's extension events", 'src/FancyChat.php', " || str_starts_with(\$type, 'x-fancy-chat.')", ''],
+    ['an unconfirmed stop never ends', 'src/FancyChat.php', "        if (\$current === 'cancelling') {\n            // A stop", "        if (false) {\n            // A stop"],
+    ['a run does not notice its stop', 'src/FancyChat.php', "                    \$current = 'cancelling';\n", ''],
+    ['late events after a stop are kept', 'src/FancyChat.php', "                if (\$ended !== null) {\n", "                if (false) {\n"],
+    ['a reaped run goes on', 'src/FancyChat.php', "if (\$ended === 'reap') {", 'if (false) {'],
+    ['an interrupt ends as a stop', 'src/FancyChat.php', "\$this->store->claim('cancel:'.\$turnId, 'interrupt', 'done') ? 'interrupted' : 'cancelled'", "'cancelled'"],
+    ['a parked turn waits for the backend to confirm', 'src/FancyChat.php', "if (\$outcome === CancelOutcome::OK || \$turn['state'] === 'awaiting-human') {", "if (\$outcome === CancelOutcome::OK) {"],
+    ['a turn stopped before its job stays open', 'src/FancyChat.php', "        if (\$turn['state'] === 'cancelling') {\n            // Stopped", "        if (false) {\n            // Stopped"],
+    ['a turn is settled twice', 'src/FancyChat.php', "if (! \$this->turnIsSettled(\$threadId, \$turnId)) {", 'if (true) {'],
+    ['a stopped turn publishes what it held', 'src/FancyChat.php', "foreach (\$ended === null ? \$this->heldHitl[\$turnId] ?? [] : [] as \$held) {", "foreach (\$this->heldHitl[\$turnId] ?? [] as \$held) {"],
 ];
 
 $failed = [];
