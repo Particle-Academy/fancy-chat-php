@@ -92,8 +92,11 @@ same projection.
 - **Human-typed and model-written parts are untrusted.** Neither can carry an
   approval or question part, or raw ECharts options.
 - **A backend cannot speak for the server or the human.** It cannot emit
-  decisions, answers, deliveries or resets, nor use a non-agent actor. A refused
+  decisions, answers, deliveries, resets, undo or `x-fancy-chat.*` events, use a
+  non-agent actor, or write or edit a message in a person's name. A refused
   event is recorded as `x-fancy-chat.refused` with its error code.
+- **An expired approval cannot be decided.** After its `expiresAt` a decision answers
+  `409 approval.expired`, nothing is applied, and the turn is released.
 - **One actionable at a time.** An in-flight lock holds while a decision posts.
 - **A held plan step releases only through its approval.** A backend's
   `plan.updated` that releases one early is refused before it is appended.

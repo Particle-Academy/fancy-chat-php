@@ -20,7 +20,7 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
 |---|---|
 | `conformance/chat-v1.json`, `contract/machines.json` | Vendored byte-identical from fancy-chat-js. Never edit them here: change them there, copy, and re-pin both legs. |
 | `src/Contract/` | The contract port: `Envelope`, `Machines` (reads machines.json at runtime), `Parts`, `Hitl`, `Status`, `Projection`, `Json` (shape tests and the wire encoder). Same checks, order and error codes as the TS source. |
-| `src/Store/` | `ThreadEventStore` with Memory and Database drivers: atomic seq, checkpoints, the HITL lock index. |
+| `src/Store/` | `ThreadEventStore` with Memory and Database drivers: atomic seq, checkpoints, the HITL lock index. Both also implement the optional `LocksThreads` (one writer per thread at a time). |
 | `src/FancyChat.php` | The manager: host binding, append, snapshot, poll, SSE, send, runTurn, decide, answer, cancel, unsend, reap. |
 | `src/Http/ChatController.php` | Thin HTTP. Every JSON body goes through `Json::encode`. |
 | `src/Jobs/RunTurn.php` | The queued turn. |
@@ -45,8 +45,9 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
    edited in the projection), and never on reject.
 5. **Seq is assigned by the store**, never by a caller, inside one transaction.
 6. **A backend cannot emit** `thread.*`, `turn.started`, `delivery.changed`,
-   `approval.decided/applied/withdrawn` or `question.answered`, nor use a
-   non-agent actor. Its parts are `agent` origin.
+   `approval.decided/applied/withdrawn`, `question.answered`, `undo.*`,
+   `suggestions.updated` or any `x-fancy-chat.*`, nor use a non-agent actor, nor
+   write or edit a message in a person's name. Its parts are `agent` origin.
 7. **Default deny.** No actor or access resolver means `chat.unconfigured`;
    access must be literally `true`.
 8. **Built on Prism; its extras optional.** `tests/Unit/PrismDependencyTest.php`:
@@ -103,7 +104,30 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
     no tools and no session, its inputs JSON-encoded with `JSON_HEX_TAG` inside the
     data block.
 
+24. **What is written can always be read back.** `Json::MAX_DEPTH` (writes) stays
+    below `Json::READ_DEPTH`, and a value JSON cannot hold is refused, never
+    measured as empty. Raising the write limit means raising the read limit first.
+25. **`expiresAt` is enforced on the server**, in `decide()`. An expired approval
+    applies nothing, and its turn is still released.
+26. **A turn that ended takes its approvals with it.** The reaper withdraws them, and
+    a decision on a stalled turn is refused.
+27. **Checking the thread's state and acting on it happen under one `locked()` call**:
+    opening a turn, queueing, raising an approval id, settling. A read followed by an
+    unlocked append is a race; `tests/Feature/RaceTest.php` runs these in real
+    processes on a file database. Never dispatch a job, or call a backend, a gate or
+    the host, inside the lock.
+28. **A turn's job runs once.** Each dispatch gets a ticket that `runTurn` claims, so
+    a redelivered `RunTurn` job does nothing. Tickets are `fancy_chat_hitl` rows of
+    kind `run`: a test that listens for inserts there must check the kind.
+29. **A stop always ends the turn**, whatever the backend answered, and what its run
+    says afterwards is discarded.
+
 ## Known limits
+
+- A store without `LocksThreads` still works, but simultaneous requests on one
+  thread are then not serialised. The lock is tested on SQLite only.
+- An open question on a turn that was stopped or reaped stays open: the contract has
+  no event that withdraws a question.
 
 - The snapshot is a fold of the checkpoint plus retained events on every call.
   That is correct but O(retained events); a cached projection is a later
