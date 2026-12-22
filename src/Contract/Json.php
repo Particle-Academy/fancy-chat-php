@@ -59,13 +59,14 @@ final class Json
 
     /**
      * The byte size fancy-chat-js measures: unescaped slashes and unicode. Null
-     * when it nests deeper than MAX_DEPTH.
+     * when JSON cannot hold it (a number like INF, text that is not UTF-8) or it
+     * nests deeper than MAX_DEPTH.
      */
     public static function bytes(mixed $value): ?int
     {
         $json = json_encode(self::toWire($value), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE, self::MAX_DEPTH);
 
-        return $json === false && json_last_error() === JSON_ERROR_DEPTH ? null : strlen((string) $json);
+        return $json === false ? null : strlen($json);
     }
 
     /** JavaScript's String.prototype.trim: every Unicode white space and line terminator. */

@@ -259,6 +259,7 @@ $mutations = [
     ['an ambiguous option decides', 'src/FancyChat.php', "count(\$matches) === 1 ? \$matches[0] : null", "\$matches === [] ? null : \$matches[count(\$matches) - 1]"],
     ['a reaped turn keeps its approvals', 'src/FancyChat.php', "                \$this->withdrawApprovals(\$threadId, \$turn['turnId'], \$state);\n                \$this->append", "                \$this->append"],
     ['a decision for a turn reaped before', 'src/FancyChat.php', " || (\$turn !== null && \$turn['state'] === 'settled' && \$turn['reason'] === 'stalled')", ''],
+    ['what JSON cannot hold weighs nothing', 'src/Contract/Json.php', "return \$json === false ? null : strlen(\$json);", "return \$json === false && json_last_error() === JSON_ERROR_DEPTH ? null : strlen((string) \$json);"],
 ];
 
 $failed = [];

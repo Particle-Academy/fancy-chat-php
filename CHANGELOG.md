@@ -41,6 +41,10 @@ version number is not a stability promise until 1.0; read the entry.
 - **An approval can no longer be decided once the reaper ended its turn.** With
   `reaper.include_parked` on, the reaper now withdraws the turn's pending approvals, and
   one an older version left pending answers `approval.state` (409). **What to do:** nothing.
+- **A value JSON cannot hold no longer passes the size limits.** A number too large to
+  represent, or text that is not UTF-8, is refused: `part.shape` or `event.data` (422) for
+  a request, a recorded refusal for a backend's event, whose turn now goes on where it
+  used to fail. **What to do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 

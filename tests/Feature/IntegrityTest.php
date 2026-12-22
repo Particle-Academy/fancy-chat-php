@@ -369,3 +369,26 @@ it('still decides an approval of the host after its turn completed', function ()
     http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
     expect(chat()->snapshot('t_1')['turns'][0]['outcome'])->toBe('completed')->and(decide('ap_1', 'yes'))->toBe([200, null]);
 });
+
+// ---------------------------------------------------------------- what JSON cannot hold
+
+it('refuses a number JSON cannot hold, whatever else is in the part', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store]);
+    bindHost()->backend(replyBackend());
+    $body = '{"parts":[{"id":"p","kind":"text","format":"plain","text":"'.str_repeat('x', 70000).'","n":1e999}]}';
+    expect(postRaw('/fancy-chat/threads/t_1/messages', $body))->toBe([422, ['error' => 'part.shape']])
+        ->and(pollAll('t_1'))->toBe([]);
+})->with('stores');
+
+it('refuses a backend event JSON cannot hold and carries on', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store]);
+    bindHost()->backend(new ScriptedBackend(fn (): array => [
+        ['type' => 'usage', 'data' => ['cost' => INF]],
+        ['type' => 'usage', 'data' => ['note' => "\xff"]],
+        ['type' => 'usage', 'data' => ['cost' => 1.5]],
+    ]));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hi'), 'human:u_1');
+    expect(refusals())->toBe(['usage event.data', 'usage event.data'])
+        ->and(chat()->snapshot('t_1')['turns'][0]['outcome'])->toBe('completed')
+        ->and(count(array_filter(pollAll('t_1'), fn (array $e): bool => $e['type'] === 'usage')))->toBe(1);
+})->with('stores');
