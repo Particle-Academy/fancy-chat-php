@@ -94,3 +94,18 @@ it('runs a job once however often the queue delivers it', function (string $kind
             ->and(chat()->snapshot("t_{$n}")['illegal'])->toBe(0);
     }
 })->with(['message', 'resume']);
+
+it('gives an approval id to one thread when several raise it at once', function (): void {
+    $answers = race('raise');
+    foreach ($answers as $n => $answer) {
+        $owner = array_search('raised', $answer, true);
+        sort($answer);
+        expect($answer)->toBe([...array_fill(0, RACERS - 1, 'approval.duplicate'), 'raised']);
+        foreach (range(1, RACERS) as $worker) {
+            $mine = $worker === $owner + 1;
+            expect(count(chat()->snapshot("t_{$n}_{$worker}")['approvals']))->toBe($mine ? 1 : 0)
+                ->and(chat()->store()->lastSeq("t_{$n}_{$worker}"))->toBe($mine ? 1 : 0);
+        }
+        expect(chat()->store()->locate("ap_{$n}"))->toBe('t_'.$n.'_'.($owner + 1));
+    }
+});

@@ -298,15 +298,13 @@ final class FancyChat
         // A settle that changes nothing (a duplicate, or one the machine refuses) must
         // not announce again: one ChatTurnSettled per turn.
         $settledBefore = $event['type'] === 'turn.settled' && $this->turnIsSettled($threadId, $event['data']['turnId'] ?? null);
-        $stored = $this->store->append($threadId, $event, $this->now());
+        $stored = match ($event['type']) {
+            'approval.requested' => $this->appendHitl($threadId, $event, $event['data']['approval']['approvalId'], 'approval', 'pending'),
+            'question.asked' => $this->appendHitl($threadId, $event, $event['data']['question']['questionId'], 'question', 'open'),
+            default => $this->store->append($threadId, $event, $this->now()),
+        };
         if ($stored['type'] === 'turn.settled' && ! $settledBefore) {
             $this->announceSettled($threadId, $stored);
-        }
-
-        if ($stored['type'] === 'approval.requested') {
-            $this->store->index($stored['data']['approval']['approvalId'], $threadId, 'approval', 'pending');
-        } elseif ($stored['type'] === 'question.asked') {
-            $this->store->index($stored['data']['question']['questionId'], $threadId, 'question', 'open');
         }
 
         $keep = (int) $this->cfg('retention.events', 10000);
@@ -320,6 +318,26 @@ final class FancyChat
         $this->nudge($threadId, $stored['seq']);
 
         return $stored;
+    }
+
+    /**
+     * Stores an approval or question with the claim on its id, or neither: when two
+     * threads raise the same id at once, one of them gets it.
+     *
+     * @param  array<string, mixed>  $event
+     * @return array<string, mixed>
+     */
+    private function appendHitl(string $threadId, array $event, string $id, string $kind, string $state): array
+    {
+        return $this->locked($threadId, function () use ($threadId, $event, $id, $kind, $state): array {
+            $stored = $this->store->append($threadId, $event, $this->now());
+            $this->store->index($id, $threadId, $kind, $state);
+            if ($this->store->locate($id) !== $threadId) {
+                throw new ChatException($kind.'.duplicate', 409);
+            }
+
+            return $stored;
+        });
     }
 
     private function turnIsSettled(string $threadId, mixed $turnId): bool

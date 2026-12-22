@@ -73,6 +73,10 @@ version number is not a stability promise until 1.0; read the entry.
   dies later is ended by `fancy-chat:reap`, as a new turn's always was. If a test of yours
   watches inserts into `fancy_chat_hitl`, look for the kind `approval`: queued jobs have a
   row there too.
+- **An approval or question id raised by two threads at the same moment goes to one of
+  them.** The other is refused with `approval.duplicate` or `question.duplicate`, as when
+  it comes later. Both used to be shown, and a decision on either went to the first.
+  **What to do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 

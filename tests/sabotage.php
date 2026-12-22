@@ -279,6 +279,7 @@ $mutations = [
     ['a nudge before the commit', 'src/FancyChat.php', "        if (\$this->heldNudges !== null) {\n            \$this->heldNudges[] = \$seq;\n\n            return;\n        }\n", ''],
     ['a job runs as often as it is delivered', 'src/FancyChat.php', "if (\$ticket !== null && ! \$this->store->claim(\$ticket, 'waiting', 'taken')) {", 'if (false) {'],
     ['a job forgets its ticket', 'src/Jobs/RunTurn.php', "        \$this->ticket = \$ticket;\n", ''],
+    ['two threads share an approval id', 'src/FancyChat.php', "if (\$this->store->locate(\$id) !== \$threadId) {", 'if (false) {'],
 ];
 
 $failed = [];
