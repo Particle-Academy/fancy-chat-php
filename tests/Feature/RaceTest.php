@@ -109,3 +109,14 @@ it('gives an approval id to one thread when several raise it at once', function 
         expect(chat()->store()->locate("ap_{$n}"))->toBe('t_'.$n.'_'.($owner + 1));
     }
 });
+
+it('announces a settled turn once when several processes settle it', function (): void {
+    $answers = race('settle', function (): void {
+        for ($n = 0; $n < ROUNDS; $n++) {
+            bindHost()->append("t_{$n}", ['type' => 'turn.started', 'data' => ['turnId' => "u_{$n}"]]);
+        }
+    });
+    foreach ($answers as $n => $answer) {
+        expect(array_sum($answer))->toBe(1, "thread {$n}");
+    }
+});

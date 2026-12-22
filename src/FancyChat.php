@@ -295,12 +295,17 @@ final class FancyChat
             throw new ChatException('event.size', 413);
         }
 
-        // A settle that changes nothing (a duplicate, or one the machine refuses) must
-        // not announce again: one ChatTurnSettled per turn.
-        $settledBefore = $event['type'] === 'turn.settled' && $this->turnIsSettled($threadId, $event['data']['turnId'] ?? null);
+        $settledBefore = false;
         $stored = match ($event['type']) {
             'approval.requested' => $this->appendHitl($threadId, $event, $event['data']['approval']['approvalId'], 'approval', 'pending'),
             'question.asked' => $this->appendHitl($threadId, $event, $event['data']['question']['questionId'], 'question', 'open'),
+            // A settle that changes nothing (a duplicate, or one the machine refuses) must
+            // not announce again: one ChatTurnSettled per turn, whichever process ends it.
+            'turn.settled' => $this->locked($threadId, function () use ($threadId, $event, &$settledBefore): array {
+                $settledBefore = $this->turnIsSettled($threadId, $event['data']['turnId'] ?? null);
+
+                return $this->store->append($threadId, $event, $this->now());
+            }),
             default => $this->store->append($threadId, $event, $this->now()),
         };
         if ($stored['type'] === 'turn.settled' && ! $settledBefore) {

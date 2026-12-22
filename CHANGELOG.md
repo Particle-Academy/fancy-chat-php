@@ -77,6 +77,8 @@ version number is not a stability promise until 1.0; read the entry.
   them.** The other is refused with `approval.duplicate` or `question.duplicate`, as when
   it comes later. Both used to be shown, and a decision on either went to the first.
   **What to do:** nothing.
+- **`ChatTurnSettled` fires once per turn, also when two processes end it at the same
+  moment.** **What to do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 
