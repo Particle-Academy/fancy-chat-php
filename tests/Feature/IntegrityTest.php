@@ -259,3 +259,57 @@ it('refuses a backend that changes what a person wrote', function (string $store
             'part.delta message.author', 'part.delta message.author',
         ]);
 })->with('stores');
+
+// ---------------------------------------------------------------- the queue
+
+it('never delivers a queued message its author replaced', function (string $policy): void {
+    chatApp(['fancy-chat.edit_resend.policy' => $policy, 'fancy-chat.limits.queue_length' => 2]);
+    $seen = [];
+    bindHost()->backend(new ScriptedBackend(function (TurnInput $input) use (&$seen): iterable {
+        $seen[] = $input->parts[0]['text'];
+        if ($seen === ['A']) {
+            $b = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('B'), 'human:u_1')['body']['messageId'];
+            $c = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('C') + ['supersedes' => $b], 'human:u_1');
+            // The one it replaced holds no place in the queue any more.
+            $d = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('D'), 'human:u_1');
+            expect([$c['body']['delivery'], $d['body']['delivery'] ?? $d['body']['error']])->toBe(['queued', 'queued']);
+        }
+        yield ['type' => 'usage'];
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('A'), 'human:u_1');
+    $state = chat()->snapshot('t_1');
+    expect($seen)->toBe(['A', 'C', 'D'])->and(array_column($state['messages'], 'delivery'))->toBe(['delivered', 'dropped', 'delivered', 'delivered'])
+        ->and($state['illegal'])->toBe(0);
+})->with(['branch', 'truncate']);
+
+it('drops what a truncate retracted along with it', function (): void {
+    chatApp(['fancy-chat.edit_resend.policy' => 'truncate']);
+    $seen = [];
+    bindHost()->backend(new ScriptedBackend(function (TurnInput $input) use (&$seen): iterable {
+        $seen[] = $input->parts[0]['text'];
+        if ($seen === ['A']) {
+            $b = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('B'), 'human:u_1')['body']['messageId'];
+            http('POST', '/fancy-chat/threads/t_1/messages', textMessage('after B'), 'human:u_1');
+            http('POST', '/fancy-chat/threads/t_1/messages', textMessage('C') + ['supersedes' => $b], 'human:u_1');
+        }
+        yield ['type' => 'usage'];
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('A'), 'human:u_1');
+    expect($seen)->toBe(['A', 'C']);
+});
+
+it('passes over a queued message the host retracted, or an older version left queued', function (): void {
+    chatApp();
+    $seen = [];
+    bindHost()->backend(new ScriptedBackend(function (TurnInput $input) use (&$seen): iterable {
+        $seen[] = $input->parts[0]['text'];
+        if ($seen === ['A']) {
+            $b = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('B'), 'human:u_1')['body']['messageId'];
+            http('POST', '/fancy-chat/threads/t_1/messages', textMessage('C'), 'human:u_1');
+            chat()->append('t_1', ['type' => 'message.retracted', 'data' => ['messageId' => $b]]);
+        }
+        yield ['type' => 'usage'];
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('A'), 'human:u_1');
+    expect($seen)->toBe(['A', 'C'])->and(chat()->snapshot('t_1')['messages'][1]['delivery'])->toBe('dropped');
+});

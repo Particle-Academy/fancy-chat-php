@@ -29,6 +29,10 @@ version number is not a stability promise until 1.0; read the entry.
   change to a message a person wrote. The refusal is recorded in the thread and the turn
   goes on. **What to do:** nothing with `HarnessBackend`. If your own backend wrote such
   messages, append them from the host with `FancyChat::append()`, which is unchanged.
+- **A queued message its author replaced, or that was retracted, is no longer sent to the
+  agent.** It becomes `dropped` and gives up its place in the queue, under both
+  `edit_resend` policies. Messages an older version left queued are dropped when their
+  turn comes. **What to do:** nothing.
 
 ## [0.6.0] - 2026-12-19
 

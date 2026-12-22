@@ -643,6 +643,7 @@ final class FancyChat
             // so the new message starts rather than queueing behind a dead turn.
             $created = $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]]);
             $this->truncateBranch($threadId, $messageId);
+            $this->dropWithdrawn($threadId);
             $state = $this->snapshot($threadId);
             if ($this->activeTurn($state) !== null) {
                 $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $messageId, 'action' => 'queue']]);
@@ -660,6 +661,7 @@ final class FancyChat
                 throw new ChatException('queue.full', 429);
             }
             $created = $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]]);
+            $this->dropWithdrawn($threadId);
             $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $messageId, 'action' => 'queue']]);
 
             return ['messageId' => $messageId, 'seq' => $created['seq'], 'delivery' => 'queued'];
@@ -1446,8 +1448,19 @@ final class FancyChat
         return [array_merge($q, ['allowNote' => ($q['allowNote'] ?? false) === true, 'turnId' => $turnId, 'state' => 'open']), null];
     }
 
+    /** Drops every queued message its author replaced, or that was retracted: it must never reach the agent. */
+    private function dropWithdrawn(string $threadId): void
+    {
+        foreach ($this->snapshot($threadId)['messages'] as $m) {
+            if ($m['delivery'] === 'queued' && ($m['superseded'] || $m['retracted'])) {
+                $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $m['id'], 'action' => 'drop']]);
+            }
+        }
+    }
+
     private function dequeueNext(string $threadId): void
     {
+        $this->dropWithdrawn($threadId);
         $state = $this->snapshot($threadId);
         if ($this->activeTurn($state) !== null) {
             return;

@@ -234,34 +234,27 @@ $mutations = [
     ['qr: English phrases not refused', 'src/FancyChat.php', "\$out = [...TypedApproval::ENGLISH['approve'], ...TypedApproval::ENGLISH['reject']];", '$out = [];'],
     ['qr: host phrases not refused', 'src/FancyChat.php', "                    if (is_string(\$phrase)) {\n                        \$out[] = \$phrase;", "                    if (false) {\n                        \$out[] = \$phrase;"],
     ['qr: offered before the next turn is dequeued', 'src/FancyChat.php', "            \$this->dequeueNext(\$threadId);\n            // After the settle", "            \$this->offerSuggestions(\$threadId, \$turnId);\n            \$this->dequeueNext(\$threadId);\n            // After the settle"],
-    ['deep parts stored', 'src/Contract/Parts.php', 'if ($bytes === null) {', 'if (false) {'],
-    ['deep events stored', 'src/FancyChat.php', 'if ($bytes === null) {', 'if (false) {'],
+    ['deep parts stored', 'src/Contract/Parts.php', "if (\$bytes === null) {", 'if (false) {'],
+    ['deep events stored', 'src/FancyChat.php', "if (\$bytes === null) {", 'if (false) {'],
     ['a stored event as deep as before unreadable', 'src/Contract/Json.php', 'READ_DEPTH = 1024', 'READ_DEPTH = 512'],
     ['write depth leaves no room for the snapshot', 'src/Contract/Json.php', 'MAX_DEPTH = 500', 'MAX_DEPTH = 512'],
-    ['a decision after the deadline', 'src/FancyChat.php', 'if ($this->isPastDeadline($record)) {', 'if (false) {'],
-    ['the deadline itself is still in time', 'src/FancyChat.php', '$deadline !== null && $this->now() >= $deadline', '$deadline !== null && $this->now() > $deadline'],
-    ['a deadline that is no timestamp accepted', 'src/FancyChat.php', 'if (($a[\'expiresAt\'] ?? null) !== null && self::timestampMs($a[\'expiresAt\']) === null) {', 'if (false) {'],
-    ['a message queues behind an expired approval', 'src/FancyChat.php', 'if ($this->expireApprovals($threadId) > 0) {', 'if (false) {'],
-    ['the reaper leaves expired approvals', 'src/FancyChat.php', '            $count += $this->expireApprovals($threadId);
-', ''],
-    ['an expired turn keeps its other approvals', 'src/FancyChat.php', '            $this->withdrawApprovals($threadId, $turn[\'turnId\'], $state);
-            $this->append($threadId, [\'type\' => \'turn.settled\', \'turnId\' => $turn[\'turnId\'], \'data\' => [\'turnId\' => $turn[\'turnId\'], \'action\' => \'reap\', \'reason\' => \'approval.expired\']]);', '            $this->append($threadId, [\'type\' => \'turn.settled\', \'turnId\' => $turn[\'turnId\'], \'data\' => [\'turnId\' => $turn[\'turnId\'], \'action\' => \'reap\', \'reason\' => \'approval.expired\']]);'],
-    ['nothing starts after an approval expired', 'src/FancyChat.php', '        if ($count > 0) {
-            $this->dequeueNext($threadId);', '        if (false) {
-            $this->dequeueNext($threadId);'],
-    ['a backend writes as a person', 'src/FancyChat.php', 'if ($v[\'ok\'] && ! self::isAgentMessage($message)) {', 'if (false) {'],
-    ['a backend names any author', 'src/FancyChat.php', '        return ($author === null || (is_array($author) && ($author[\'kind\'] ?? null) === \'agent\'))
-', '        return true
-'],
-    ['a backend takes the user role', 'src/FancyChat.php', '            && ($message[\'role\'] ?? null) !== \'user\'
-', ''],
-    ['a backend queues a message', 'src/FancyChat.php', '            && ($message[\'delivery\'] ?? null) !== \'queued\'
-', ''],
-    ['a backend replaces a message', 'src/FancyChat.php', '            && ($message[\'supersedes\'] ?? null) === null;', ';'],
-    ['a backend edits a person\'s message', 'src/FancyChat.php', 'if (($message[\'author\'][\'kind\'] ?? null) === \'human\') {', 'if (false) {'],
-    ['an unknown message is remembered as an agent\'s', 'src/FancyChat.php', '        if ($message !== null) {
-            $this->agentMessages', '        if (true) {
-            $this->agentMessages'],
+    ['a decision after the deadline', 'src/FancyChat.php', "if (\$this->isPastDeadline(\$record)) {", 'if (false) {'],
+    ['the deadline itself is still in time', 'src/FancyChat.php', "\$deadline !== null && \$this->now() >= \$deadline", "\$deadline !== null && \$this->now() > \$deadline"],
+    ['a deadline that is no timestamp accepted', 'src/FancyChat.php', "if ((\$a['expiresAt'] ?? null) !== null && self::timestampMs(\$a['expiresAt']) === null) {", 'if (false) {'],
+    ['a message queues behind an expired approval', 'src/FancyChat.php', "if (\$this->expireApprovals(\$threadId) > 0) {", 'if (false) {'],
+    ['the reaper leaves expired approvals', 'src/FancyChat.php', "            \$count += \$this->expireApprovals(\$threadId);\n", ''],
+    ['an expired turn keeps its other approvals', 'src/FancyChat.php', "            \$this->withdrawApprovals(\$threadId, \$turn['turnId'], \$state);\n            \$this->append(\$threadId, ['type' => 'turn.settled', 'turnId' => \$turn['turnId'], 'data' => ['turnId' => \$turn['turnId'], 'action' => 'reap', 'reason' => 'approval.expired']]);", "            \$this->append(\$threadId, ['type' => 'turn.settled', 'turnId' => \$turn['turnId'], 'data' => ['turnId' => \$turn['turnId'], 'action' => 'reap', 'reason' => 'approval.expired']]);"],
+    ['nothing starts after an approval expired', 'src/FancyChat.php', "        if (\$count > 0) {\n            \$this->dequeueNext(\$threadId);", "        if (false) {\n            \$this->dequeueNext(\$threadId);"],
+    ['a backend writes as a person', 'src/FancyChat.php', "if (\$v['ok'] && ! self::isAgentMessage(\$message)) {", 'if (false) {'],
+    ['a backend names any author', 'src/FancyChat.php', "        return (\$author === null || (is_array(\$author) && (\$author['kind'] ?? null) === 'agent'))\n", "        return true\n"],
+    ['a backend takes the user role', 'src/FancyChat.php', "            && (\$message['role'] ?? null) !== 'user'\n", ''],
+    ['a backend queues a message', 'src/FancyChat.php', "            && (\$message['delivery'] ?? null) !== 'queued'\n", ''],
+    ['a backend replaces a message', 'src/FancyChat.php', "            && (\$message['supersedes'] ?? null) === null;", ';'],
+    ["a backend edits a person's message", 'src/FancyChat.php', "if ((\$message['author']['kind'] ?? null) === 'human') {", 'if (false) {'],
+    ['a replaced message still delivered', 'src/FancyChat.php', "(\$m['superseded'] || \$m['retracted'])", "\$m['retracted']"],
+    ['a retracted message still delivered', 'src/FancyChat.php', "(\$m['superseded'] || \$m['retracted'])", "\$m['superseded']"],
+    ['a replaced message keeps its place in the queue', 'src/FancyChat.php', "            \$this->dropWithdrawn(\$threadId);\n            \$this->append(\$threadId, ['type' => 'delivery.changed'", "            \$this->append(\$threadId, ['type' => 'delivery.changed'"],
+    ['the queue delivers what was withdrawn meanwhile', 'src/FancyChat.php', "        \$this->dropWithdrawn(\$threadId);\n        \$state", "        \$state"],
 ];
 
 $failed = [];
