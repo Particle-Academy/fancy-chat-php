@@ -548,3 +548,23 @@ it('reads a line break at the end of a type, kind or timestamp as JavaScript doe
         ->and(\FancyChat\Contract\Envelope::isTimestamp("2026-01-01T00:00:00Z\n"))->toBeFalse()
         ->and(\FancyChat\Contract\Parts::validate(['id' => 'p', 'kind' => "x-acme.note\n"], 'agent')['ok'])->toBeFalse();
 });
+
+// ---------------------------------------------------------------- the nudge
+
+it('nudges only for what other processes can already read', function (): void {
+    chatApp(['fancy-chat.store' => 'database', 'fancy-chat.nudge.enabled' => true, 'broadcasting.connections.probe' => ['driver' => 'probe'], 'fancy-chat.nudge.connection' => 'probe']);
+    $seen = new ArrayObject;
+    app('Illuminate\Broadcasting\BroadcastManager')->extend('probe', fn () => new class($seen) extends \Illuminate\Broadcasting\Broadcasters\NullBroadcaster
+    {
+        public function __construct(private ArrayObject $seen) {}
+
+        public function broadcast(array $channels, $event, array $payload = []): void
+        {
+            $this->seen[] = [$payload['seq'], app('db')->transactionLevel()];
+        }
+    });
+    bindHost()->backend(replyBackend());
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hi'), 'human:u_1');
+    $last = chat()->store()->lastSeq('t_1');
+    expect($seen->getArrayCopy())->toBe(array_map(fn (int $seq): array => [$seq, 0], range(1, $last)));
+});

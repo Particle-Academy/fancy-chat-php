@@ -275,6 +275,9 @@ $mutations = [
     ['a line break ends an event type', 'src/Contract/Envelope.php', "[a-z0-9._-]*\$/D'", "[a-z0-9._-]*\$/'"],
     ['a line break ends a timestamp', 'src/Contract/Envelope.php', "\\d{2}:\\d{2})\$/D'", "\\d{2}:\\d{2})\$/'"],
     ['a line break ends a part kind', 'src/Contract/Parts.php', "[a-z0-9._-]*\$/D'", "[a-z0-9._-]*\$/'"],
+    ['two messages at once start two turns', 'src/FancyChat.php', "if (! \$this->store instanceof LocksThreads || \$this->heldNudges !== null) {", 'if (true) {'],
+    ['a nudge before the commit', 'src/FancyChat.php', "        if (\$this->heldNudges !== null) {\n            \$this->heldNudges[] = \$seq;\n\n            return;\n        }\n", ''],
+    ['the store lets others in', 'src/Store/DatabaseThreadEventStore.php', "            \$c->table('fancy_chat_threads')->where('thread_id', \$threadId)->update(['last_seq' => \$c->raw('last_seq')]);\n", ''],
 ];
 
 $failed = [];

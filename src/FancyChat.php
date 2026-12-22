@@ -23,6 +23,7 @@ use FancyChat\Contract\TypedApproval;
 use FancyChat\Contract\Undo;
 use FancyChat\Jobs\GenerateSuggestions;
 use FancyChat\Jobs\RunTurn;
+use FancyChat\Store\LocksThreads;
 use FancyChat\Store\ThreadEventStore;
 use FancyChat\Events\ChatTurnParking;
 use FancyChat\Events\ChatTurnSettled;
@@ -79,6 +80,9 @@ final class FancyChat
      * @var array<string, array<string, true>>
      */
     private array $agentMessages = [];
+
+    /** @var list<int>|null the nudges to send once the thread is let go; null while nothing holds it */
+    private ?array $heldNudges = null;
 
     private ?Closure $clock = null;
 
@@ -186,6 +190,38 @@ final class FancyChat
     private function iso(int $ms): string
     {
         return gmdate('Y-m-d\TH:i:s', intdiv($ms, 1000)).sprintf('.%03dZ', $ms % 1000);
+    }
+
+    /**
+     * Runs `$work` as one step on the thread, when the store can. Never call the
+     * backend, the host or the queue in it: do that with what it returns.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    private function locked(string $threadId, Closure $work): mixed
+    {
+        if (! $this->store instanceof LocksThreads || $this->heldNudges !== null) {
+            return $work();
+        }
+        try {
+            $result = $this->store->locked($threadId, function () use ($work): mixed {
+                $this->heldNudges = [];
+
+                return $work();
+            });
+            $nudges = $this->heldNudges ?? [];
+        } finally {
+            $this->heldNudges = null;
+        }
+        // Only now can another process read what they announce.
+        foreach ($nudges as $seq) {
+            $this->nudge($threadId, $seq);
+        }
+
+        return $result;
     }
 
     // ------------------------------------------------------------- the log
@@ -312,6 +348,11 @@ final class FancyChat
     private function nudge(string $threadId, int $seq): void
     {
         if (! $this->cfg('nudge.enabled', false)) {
+            return;
+        }
+        if ($this->heldNudges !== null) {
+            $this->heldNudges[] = $seq;
+
             return;
         }
         try {
@@ -581,21 +622,44 @@ final class FancyChat
         }
 
         $messageId = 'm_'.bin2hex(random_bytes(8));
-        $message = ['id' => $messageId, 'role' => 'user', 'parts' => $origin['parts'], 'delivery' => 'sent'];
-        if ($this->activeTurn($state) !== null) {
-            $queued = count(array_filter($state['messages'], fn (array $m): bool => $m['delivery'] === 'queued'));
-            if ($queued >= (int) $this->cfg('limits.queue_length', 20)) {
-                throw new ChatException('queue.full', 429);
+
+        return $this->enqueueOrStart($threadId, $actor, ['id' => $messageId, 'role' => 'user', 'parts' => $origin['parts'], 'delivery' => 'sent']);
+    }
+
+    /**
+     * Appends a person's message and either queues it behind the active turn or
+     * starts its turn: one step, so that messages arriving at once start one turn.
+     *
+     * @param  array{kind: string, id: string}  $actor
+     * @param  array<string, mixed>  $message
+     * @param  int|null  $createdSeq  when the message is already in the log
+     * @return array{messageId: string, seq: int, delivery: string}
+     */
+    private function enqueueOrStart(string $threadId, array $actor, array $message, ?int $createdSeq = null): array
+    {
+        [$seq, $input] = $this->locked($threadId, function () use ($threadId, $actor, $message, $createdSeq): array {
+            $state = $this->snapshot($threadId);
+            $busy = $this->activeTurn($state) !== null;
+            if ($busy && $createdSeq === null) {
+                $queued = count(array_filter($state['messages'], fn (array $m): bool => $m['delivery'] === 'queued'));
+                if ($queued >= (int) $this->cfg('limits.queue_length', 20)) {
+                    throw new ChatException('queue.full', 429);
+                }
             }
-            $created = $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]]);
-            $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $messageId, 'action' => 'queue']]);
+            $seq = $createdSeq ?? $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]])['seq'];
+            if (! $busy) {
+                return [$seq, $this->openTurn($threadId, $message['id'], $message['parts'])];
+            }
+            $this->dropWithdrawn($threadId);
+            $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $message['id'], 'action' => 'queue']]);
 
-            return ['messageId' => $messageId, 'seq' => $created['seq'], 'delivery' => 'queued'];
+            return [$seq, null];
+        });
+        if ($input !== null) {
+            $this->dispatch($input);
         }
-        $created = $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]]);
-        $this->startTurn($threadId, $messageId, $origin['parts']);
 
-        return ['messageId' => $messageId, 'seq' => $created['seq'], 'delivery' => 'sent'];
+        return ['messageId' => $message['id'], 'seq' => $seq, 'delivery' => $input === null ? 'queued' : 'sent'];
     }
 
     public function send(Request $request, string $threadId, array $body): array
@@ -630,9 +694,7 @@ final class FancyChat
             }
         }
 
-        if ($this->expireApprovals($threadId) > 0) {
-            $state = $this->snapshot($threadId);
-        }
+        $this->expireApprovals($threadId);
 
         $messageId = 'm_'.bin2hex(random_bytes(8));
         $message = ['id' => $messageId, 'role' => 'user', 'parts' => $parts, 'delivery' => 'sent'];
@@ -645,34 +707,11 @@ final class FancyChat
             // so the new message starts rather than queueing behind a dead turn.
             $created = $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]]);
             $this->truncateBranch($threadId, $messageId);
-            $this->dropWithdrawn($threadId);
-            $state = $this->snapshot($threadId);
-            if ($this->activeTurn($state) !== null) {
-                $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $messageId, 'action' => 'queue']]);
 
-                return ['messageId' => $messageId, 'seq' => $created['seq'], 'delivery' => 'queued'];
-            }
-            $this->startTurn($threadId, $messageId, $parts);
-
-            return ['messageId' => $messageId, 'seq' => $created['seq'], 'delivery' => 'sent'];
+            return $this->enqueueOrStart($threadId, $actor, $message, $created['seq']);
         }
 
-        if ($this->activeTurn($state) !== null) {
-            $queued = count(array_filter($state['messages'], fn (array $m): bool => $m['delivery'] === 'queued'));
-            if ($queued >= (int) $this->cfg('limits.queue_length', 20)) {
-                throw new ChatException('queue.full', 429);
-            }
-            $created = $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]]);
-            $this->dropWithdrawn($threadId);
-            $this->append($threadId, ['type' => 'delivery.changed', 'data' => ['messageId' => $messageId, 'action' => 'queue']]);
-
-            return ['messageId' => $messageId, 'seq' => $created['seq'], 'delivery' => 'queued'];
-        }
-
-        $created = $this->append($threadId, ['type' => 'message.created', 'actor' => $actor, 'data' => ['message' => $message]]);
-        $this->startTurn($threadId, $messageId, $parts);
-
-        return ['messageId' => $messageId, 'seq' => $created['seq'], 'delivery' => 'sent'];
+        return $this->enqueueOrStart($threadId, $actor, $message);
     }
 
     /** The host's edit-and-resend policy: `branch` (the default) or `truncate`. */
@@ -914,14 +953,18 @@ final class FancyChat
         return null;
     }
 
-    /** @param  list<array<string, mixed>>  $parts */
-    private function startTurn(string $threadId, string $messageId, array $parts): string
+    /**
+     * Opens a turn in the log. The caller holds the thread, and dispatches what this
+     * returns once it no longer does.
+     *
+     * @param  list<array<string, mixed>>  $parts
+     */
+    private function openTurn(string $threadId, string $messageId, array $parts): TurnInput
     {
         $turnId = 'u_'.bin2hex(random_bytes(8));
         $this->append($threadId, ['type' => 'turn.started', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'messageId' => $messageId]]);
-        $this->dispatch(new TurnInput($threadId, $turnId, 'message', $messageId, $parts));
 
-        return $turnId;
+        return new TurnInput($threadId, $turnId, 'message', $messageId, $parts);
     }
 
     private function dispatch(TurnInput $input): void
@@ -1538,17 +1581,21 @@ final class FancyChat
 
     private function dequeueNext(string $threadId): void
     {
-        $this->dropWithdrawn($threadId);
-        $state = $this->snapshot($threadId);
-        if ($this->activeTurn($state) !== null) {
-            return;
-        }
-        foreach ($state['messages'] as $message) {
-            if ($message['delivery'] === 'queued') {
-                $this->startTurn($threadId, $message['id'], $message['parts']);
-
-                return;
+        $input = $this->locked($threadId, function () use ($threadId): ?TurnInput {
+            $this->dropWithdrawn($threadId);
+            $state = $this->snapshot($threadId);
+            if ($this->activeTurn($state) === null) {
+                foreach ($state['messages'] as $message) {
+                    if ($message['delivery'] === 'queued') {
+                        return $this->openTurn($threadId, $message['id'], $message['parts']);
+                    }
+                }
             }
+
+            return null;
+        });
+        if ($input !== null) {
+            $this->dispatch($input);
         }
     }
 

@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace FancyChat\Store;
 
+use Closure;
 use FancyChat\Contract\Projection;
 
 /**
  * In-process store, for tests, demos and single-process hosts. Not shared
  * between processes: use the database driver for queued turns.
  */
-final class MemoryThreadEventStore implements ThreadEventStore
+final class MemoryThreadEventStore implements LocksThreads, ThreadEventStore
 {
     /** @var array<string, list<array<string, mixed>>> */
     private array $events = [];
@@ -26,6 +27,12 @@ final class MemoryThreadEventStore implements ThreadEventStore
 
     /** @var array<string, array{thread: string, kind: string, state: string}> */
     private array $hitl = [];
+
+    /** One process, one thing at a time: there is nobody to lock out. */
+    public function locked(string $threadId, Closure $work): mixed
+    {
+        return $work();
+    }
 
     public function append(string $threadId, array $event, int $nowMs): array
     {

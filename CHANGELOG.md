@@ -60,6 +60,11 @@ version number is not a stability promise until 1.0; read the entry.
 - **A line break at the end of a thread id is refused** (`thread.id`, 422), as any other
   character outside the allowed set. Event types, part kinds and timestamps are read the
   same way, as fancy-chat-js reads them. **What to do:** nothing.
+- **Messages sent at the same moment start one turn.** Several processes could each see an
+  idle thread and start a turn; the others now queue. Taking the next message off the queue
+  is guarded the same way. **What to do:** nothing with the stores of this package. A store
+  of your own keeps working; implement the new `FancyChat\Store\LocksThreads` in it to get
+  the same guarantee.
 
 ## [0.6.0] - 2026-12-19
 

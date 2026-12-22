@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FancyChat\Store;
 
+use Closure;
 use FancyChat\Contract\Json;
 use FancyChat\Contract\Projection;
 use Illuminate\Database\ConnectionInterface;
@@ -15,13 +16,24 @@ use Illuminate\Database\DatabaseManager;
  * database for SQLite) and then inserts the event; `(thread_id, seq)` is
  * unique, so two writers can never share a seq and none can skip one.
  */
-final class DatabaseThreadEventStore implements ThreadEventStore
+final class DatabaseThreadEventStore implements LocksThreads, ThreadEventStore
 {
     public function __construct(private DatabaseManager $db, private ?string $connection = null) {}
 
     private function conn(): ConnectionInterface
     {
         return $this->db->connection($this->connection);
+    }
+
+    public function locked(string $threadId, Closure $work): mixed
+    {
+        return $this->conn()->transaction(function (ConnectionInterface $c) use ($threadId, $work): mixed {
+            // The first write takes the thread's row, or a SQLite database, until the commit.
+            $c->table('fancy_chat_threads')->insertOrIgnore(['thread_id' => $threadId, 'last_seq' => 0, 'checkpoint_seq' => 0, 'touched_at' => 0]);
+            $c->table('fancy_chat_threads')->where('thread_id', $threadId)->update(['last_seq' => $c->raw('last_seq')]);
+
+            return $work();
+        }, 5);
     }
 
     public function append(string $threadId, array $event, int $nowMs): array
