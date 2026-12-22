@@ -198,3 +198,64 @@ it('refuses an approval whose deadline is no timestamp', function (mixed $deadli
     $approval = ['approvalId' => 'ap_1', 'title' => 'x', 'options' => yesNo(), 'expiresAt' => $deadline];
     expect(fn () => chat()->append('t_1', ['type' => 'approval.requested', 'data' => ['approval' => $approval]]))->toThrow(ChatException::class, 'approval.record');
 })->with(['tomorrow', '', '2025-02-30T25:00:00Z', 5]);
+
+// ---------------------------------------------------------------- who wrote it
+
+/** The errors the server recorded for events it refused. @return list<string> */
+function refusals(string $thread = 't_1'): array
+{
+    return array_values(array_map(fn (array $e): string => $e['data']['type'].' '.$e['data']['error'], array_filter(chat()->store()->after($thread, 0, 1000), fn (array $e): bool => $e['type'] === 'x-fancy-chat.refused')));
+}
+
+it('refuses a message a backend writes as a person', function (array $message): void {
+    chatApp();
+    $runs = 0;
+    bindHost()->backend(new ScriptedBackend(function () use (&$runs, $message): iterable {
+        $runs++;
+        yield ['type' => 'message.created', 'data' => ['message' => $message + ['id' => 'f', 'parts' => textMessage('x')['parts']]]];
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hello'), 'human:u_1');
+    expect(refusals())->toBe(['message.created message.author'])->and($runs)->toBe(1)
+        ->and(array_column(chat()->snapshot('t_1')['messages'], 'superseded'))->toBe([false]);
+})->with([
+    'a human author' => [['role' => 'assistant', 'author' => ['kind' => 'human', 'id' => 'u_1']]],
+    'the system as author' => [['role' => 'assistant', 'author' => ['kind' => 'system', 'id' => 's']]],
+    'an author of no kind' => [['role' => 'assistant', 'author' => ['id' => 'u_1']]],
+    'the user role' => [['role' => 'user']],
+    'a place in the queue' => [['role' => 'assistant', 'delivery' => 'queued']],
+    'a replacement for another message' => [['role' => 'assistant', 'supersedes' => 'm_1']],
+]);
+
+it('still takes a message a backend writes as an agent', function (): void {
+    chatApp();
+    bindHost()->backend(new ScriptedBackend(fn (): array => [
+        ['type' => 'message.created', 'data' => ['message' => ['id' => 'a', 'role' => 'assistant', 'author' => ['kind' => 'agent', 'id' => 'helper'], 'delivery' => null, 'supersedes' => null, 'parts' => []]]],
+        ['type' => 'message.created', 'data' => ['message' => ['id' => 'b', 'role' => 'assistant', 'author' => null, 'parts' => []]]],
+        ['type' => 'message.updated', 'data' => ['messageId' => 'a', 'parts' => textMessage('new')['parts']]],
+        ['type' => 'message.retracted', 'data' => ['messageId' => 'b']],
+    ]));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hello'), 'human:u_1');
+    [, $a, $b] = chat()->snapshot('t_1')['messages'];
+    expect(refusals())->toBe([])->and($a['author']['id'])->toBe('helper')->and($a['parts'][0]['text'])->toBe('new')->and($b['retracted'])->toBeTrue();
+});
+
+it('refuses a backend that changes what a person wrote', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store]);
+    bindHost()->backend(new ScriptedBackend(function (TurnInput $input): iterable {
+        $mine = ['messageId' => $input->messageId];
+        yield ['type' => 'message.updated', 'data' => $mine + ['parts' => textMessage('other')['parts']]];
+        yield ['type' => 'message.retracted', 'data' => $mine];
+        yield ['type' => 'part.started', 'data' => $mine + ['part' => ['id' => 'p2'] + textMessage('x')['parts'][0]]];
+        yield ['type' => 'part.delta', 'data' => $mine + ['partId' => 'p1', 'text' => ' and more']];
+        // An id already taken by the person's message makes it nobody else's.
+        yield ['type' => 'message.created', 'data' => ['message' => ['id' => $input->messageId, 'role' => 'assistant', 'parts' => []]]];
+        yield ['type' => 'part.delta', 'data' => $mine + ['partId' => 'p1', 'text' => ' and more']];
+    }));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('hello'), 'human:u_1');
+    [$message] = chat()->snapshot('t_1')['messages'];
+    expect($message['parts'])->toBe(textMessage('hello')['parts'])->and($message['retracted'])->toBeFalse()
+        ->and(refusals())->toBe([
+            'message.updated message.author', 'message.retracted message.author', 'part.started message.author',
+            'part.delta message.author', 'part.delta message.author',
+        ]);
+})->with('stores');

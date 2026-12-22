@@ -249,6 +249,19 @@ $mutations = [
     ['nothing starts after an approval expired', 'src/FancyChat.php', '        if ($count > 0) {
             $this->dequeueNext($threadId);', '        if (false) {
             $this->dequeueNext($threadId);'],
+    ['a backend writes as a person', 'src/FancyChat.php', 'if ($v[\'ok\'] && ! self::isAgentMessage($message)) {', 'if (false) {'],
+    ['a backend names any author', 'src/FancyChat.php', '        return ($author === null || (is_array($author) && ($author[\'kind\'] ?? null) === \'agent\'))
+', '        return true
+'],
+    ['a backend takes the user role', 'src/FancyChat.php', '            && ($message[\'role\'] ?? null) !== \'user\'
+', ''],
+    ['a backend queues a message', 'src/FancyChat.php', '            && ($message[\'delivery\'] ?? null) !== \'queued\'
+', ''],
+    ['a backend replaces a message', 'src/FancyChat.php', '            && ($message[\'supersedes\'] ?? null) === null;', ';'],
+    ['a backend edits a person\'s message', 'src/FancyChat.php', 'if (($message[\'author\'][\'kind\'] ?? null) === \'human\') {', 'if (false) {'],
+    ['an unknown message is remembered as an agent\'s', 'src/FancyChat.php', '        if ($message !== null) {
+            $this->agentMessages', '        if (true) {
+            $this->agentMessages'],
 ];
 
 $failed = [];

@@ -71,6 +71,13 @@ final class FancyChat
      */
     private array $heldHitl = [];
 
+    /**
+     * Messages known not to be a person's, so streaming into one reads the thread once.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $agentMessages = [];
+
     private ?Closure $clock = null;
 
     private ?Closure $sleeper = null;
@@ -984,7 +991,7 @@ final class FancyChat
         foreach ($this->heldHitl[$turnId] ?? [] as $held) {
             $this->append($threadId, ['type' => 'x-fancy-chat.refused', 'turnId' => $turnId, 'data' => ['type' => $held['type'], 'error' => $held['type'] === 'approval.requested' ? 'approval.unparked' : 'question.unparked']]);
         }
-        unset($this->heldHitl[$turnId]);
+        unset($this->heldHitl[$turnId], $this->agentMessages[$threadId]);
 
         if ($current === 'awaiting-human') {
             // Queue-and-resume: a decision recorded while the turn was still running
@@ -1242,6 +1249,9 @@ final class FancyChat
                 $message = $data['message'] ?? null;
                 $v = Json::isObject($message) ? Parts::validateList($message['parts'] ?? [], 'agent', $this->partLimits()) : ['ok' => false, 'error' => 'message.shape'];
                 $error = $v['ok'] ? null : $v['error'];
+                if ($v['ok'] && ! self::isAgentMessage($message)) {
+                    $error = 'message.author';
+                }
                 break;
             case 'message.updated':
                 $v = Parts::validateList($data['parts'] ?? null, 'agent', $this->partLimits());
@@ -1286,6 +1296,10 @@ final class FancyChat
                 break;
             // approval.requested and question.asked: checked in appendAs, on every path.
         }
+        if ($error === null && in_array($type, ['message.updated', 'message.retracted', 'part.started', 'part.delta', 'part.completed'], true)
+            && ! $this->mayEditMessage($threadId, $data['messageId'] ?? null)) {
+            $error = 'message.author';
+        }
         if ($error !== null) {
             $refuse($error, $type);
 
@@ -1317,6 +1331,39 @@ final class FancyChat
         if ($type === 'turn.transition' || $type === 'turn.settled') {
             $current = Machines::turn($current, $data['action'])['to'] ?? $current;
         }
+    }
+
+    /**
+     * Whether a backend's message is an agent's own: no other author, not the
+     * user's role, not queued for delivery and not replacing another message.
+     *
+     * @param  array<string, mixed>  $message
+     */
+    private static function isAgentMessage(array $message): bool
+    {
+        $author = $message['author'] ?? null;
+
+        return ($author === null || (is_array($author) && ($author['kind'] ?? null) === 'agent'))
+            && ($message['role'] ?? null) !== 'user'
+            && ($message['delivery'] ?? null) !== 'queued'
+            && ($message['supersedes'] ?? null) === null;
+    }
+
+    /** A backend may change any message but a person's. An unknown one is the projection's to refuse. */
+    private function mayEditMessage(string $threadId, mixed $messageId): bool
+    {
+        if (! is_string($messageId) || isset($this->agentMessages[$threadId][$messageId])) {
+            return true;
+        }
+        $message = $this->findRecord($this->snapshot($threadId), 'messages', 'id', $messageId);
+        if (($message['author']['kind'] ?? null) === 'human') {
+            return false;
+        }
+        if ($message !== null) {
+            $this->agentMessages[$threadId][$messageId] = true;
+        }
+
+        return true;
     }
 
     /**

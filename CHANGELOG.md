@@ -23,6 +23,12 @@ version number is not a stability promise until 1.0; read the entry.
   `fancy-chat:reap`, does the same when nobody clicks. A deadline that is not an ISO 8601
   timestamp with a zone is refused (`approval.record`). **What to do:** nothing, unless you
   set `expiresAt` and count on late decisions: then set a later one, or leave it out.
+- **BREAKING for some custom backends: a backend can no longer write as a person.** Its
+  `message.created` is refused with `message.author` when it names an author that is not an
+  agent, the role `user`, the delivery `queued`, or a message to supersede; so is any
+  change to a message a person wrote. The refusal is recorded in the thread and the turn
+  goes on. **What to do:** nothing with `HarnessBackend`. If your own backend wrote such
+  messages, append them from the host with `FancyChat::append()`, which is unchanged.
 
 ## [0.6.0] - 2026-12-19
 
