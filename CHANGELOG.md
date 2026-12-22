@@ -17,10 +17,17 @@ version number is not a stability promise until 1.0; read the entry.
   exist. Unsupported or throwing cancellation cannot strand the edited
   message. A job arriving after a stop settles the cancellation and advances
   the queue without entering the backend.
-- Settlement withdraws pending approvals and closes bound question admission
-  in the same thread transaction. Ended questions cannot be answered or block
-  typed approval of later work. The v1 replay still retains the original
-  question because its contract has no question-withdrawn event.
+- Settlement withdraws pending approvals and retires bound questions from
+  server action selection in the same thread transaction. A valid human answer
+  to an ended question returns 200 and records the answer without a resume or
+  write, so existing clients can clear it. Ended approvals still refuse, and
+  ended questions cannot block typed approval of later work.
+- A staged decision resumes once on synchronous and queued drivers. Missing
+  registered writers immediately record apply-failed (apply.unregistered) and
+  release the turn rather than waiting on the reaper.
+- A running job is not settled by a remote no-turn/not-running response.
+  Unstarted jobs still settle immediately; active jobs wait for confirmed
+  cancellation, return or reaping, preventing overlap with the next turn.
 - A turn waits for its approved staged writes to finish before resuming.
   Success and failure release the wait; an uncertain or lost application stays
   closed against repeated writes and is bounded by `reaper.timeout_ms` when
@@ -28,6 +35,8 @@ version number is not a stability promise until 1.0; read the entry.
 - The execution-ticket migration uses `fancy-chat.connection` in both
   directions. Global execution expiry runs outside the dispatch thread lock,
   avoiding cross-thread expiry locking while holding that thread on MySQL.
+  Collection and exception-reporting failures no longer fail a send; each
+  ticket still enforces its expiry when claimed.
 
 - **0.6.0: reserve staged-write application before calling the host.** Overlapping
   public application calls cannot repeat a write already being applied by a

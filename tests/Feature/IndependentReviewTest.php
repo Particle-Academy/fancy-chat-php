@@ -148,7 +148,7 @@ it('settles a cancelling job at arrival without invoking a backend even through 
         ->and($state['turns'])->toHaveCount(2)->and($state['turns'][1]['state'])->toBe('pending');
 })->with('stores');
 
-it('withdraws question admission transactionally on completion or stop', function (string $store, string $end): void {
+it('retires question actionability transactionally but records an ended answer without a resume', function (string $store, string $end): void {
     $observed = reviewStore($store);
     bindHost()->backend(reviewBackend(function (TurnInput $input) use ($end): iterable {
         chat()->append($input->threadId, ['type' => 'question.asked', 'turnId' => $input->turnId, 'data' => ['question' => ['questionId' => 'ended-question', 'prompt' => 'When?', 'fields' => []]]]);
@@ -160,8 +160,9 @@ it('withdraws question admission transactionally on completion or stop', functio
     if ($end === 'stop') http('POST', '/fancy-chat/threads/question-review/cancel', ['mode' => 'stop'], 'human:u_1');
     $before = $observed->lastSeq('question-review');
     $answer = http('POST', '/fancy-chat/questions/ended-question/answer', ['values' => []], 'human:u_1');
-    expect($answer['status'])->toBe(409)->and($answer['body'])->toBe(['error' => 'question.state'])
-        ->and($observed->lastSeq('question-review'))->toBe($before);
+    expect($answer['status'])->toBe(200)->and($answer['body']['question']['state'])->toBe('answered')
+        ->and($observed->lastSeq('question-review'))->toBe($before + 1)
+        ->and(chat()->snapshot('question-review')['turns'][0]['state'])->toBe('settled');
     $withdrawals = array_values(array_filter($observed->trace, fn (array $row): bool => $row['method'] === 'claim' && $row['args'] === ['ended-question', 'open', 'withdrawn']));
     expect($withdrawals)->not->toBe([])->and($withdrawals[0]['depth'])->toBeGreaterThan(0);
 })->with('stores')->with(['finish', 'stop']);
@@ -289,8 +290,11 @@ it('resumes after the host later completes an approved public application', func
     }));
     http('POST', '/fancy-chat/threads/later-apply/messages', textMessage('go'), 'human:u_1');
     Queue::pushed(RunTurn::class)->first()->handle(chat());
-    expect(http('POST', '/fancy-chat/approvals/later-apply/decision', ['optionId' => 'yes'], 'human:u_1')['status'])->toBe(200)
-        ->and(chat()->snapshot('later-apply')['turns'][0]['state'])->toBe('awaiting-human');
+    $turn = chat()->snapshot('later-apply')['turns'][0]['turnId'];
+    $actor = ['kind' => 'human', 'id' => 'u_1'];
+    chat()->append('later-apply', ['type' => 'approval.decided', 'turnId' => $turn, 'actor' => $actor,
+        'data' => ['approvalId' => 'later-apply', 'optionId' => 'yes', 'decision' => 'approve', 'decidedBy' => $actor]]);
+    expect(chat()->snapshot('later-apply')['turns'][0]['state'])->toBe('awaiting-human');
     $write = new SurvivorWrite;
     bindHost()->stagedWrite('review-write', $write);
     chat()->applyStagedWrite('later-apply', 'later-apply');

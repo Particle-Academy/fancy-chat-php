@@ -128,7 +128,7 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
 30. **Backend publication and decision admission recheck the current turn under
     its thread lock.** Preview and parking callbacks happen first, outside that
     lock; the held batch and park are published together. A cancelling or terminal
-    turn can publish no approval and admit no decision. A decision already
+    turn can publish no approval and admit no approval decision. A decision already
     committed before a later stop is not a revocable external transaction: host
     staged-write callbacks run outside the lock.
 
@@ -137,8 +137,13 @@ v1. prism-graph is optional (`src/Prism/KnowledgeBridge.php`, `available()`).
 - A store without `LocksThreads` still works, but simultaneous requests on one
   thread are then not serialised. The lock is tested on SQLite only.
 - An open question on an ended turn remains in v1 replay: the contract has no
-  question-withdrawn event. Its admission index is closed transactionally, the
-  answer endpoint refuses it, and server typed-approval selection skips it.
+  question-withdrawn event. Its actionable index is retired transactionally.
+  The answer endpoint still records a valid human answer with 200 without resuming
+  ended work, so existing clients can clear it. Server typed selection skips it.
+- applyStagedWrite owns resumption only for direct host completion; decide uses
+  the private once-only application body and owns its single resume. A missing
+  endpoint writer records apply.unregistered immediately. A direct host-recorded
+  decision may still await registration without consuming its application claim.
 - The reaper still enumerates and locks every stale thread. Settlement retires
   its execution rows, so repeat reaps do not delete per settled turn. Bounded,
   fair paging of stale threads is a later change; simply limiting the current

@@ -164,7 +164,10 @@ it('still applies a standalone host-recorded human decision once and refuses a r
 it('does not consume application admission when the host has not registered the write yet', function (string $store): void {
     survivorStore($store);
     chat()->append('late-registration', ['type' => 'approval.requested', 'data' => ['approval' => survivorApproval()]]);
-    expect(http('POST', '/fancy-chat/approvals/survivor-ap/decision', ['optionId' => 'yes'], 'human:u_1')['status'])->toBe(200);
+    $actor = ['kind' => 'human', 'id' => 'u_1'];
+    chat()->append('late-registration', ['type' => 'approval.decided', 'actor' => $actor, 'data' => [
+        'approvalId' => 'survivor-ap', 'decision' => 'approve', 'optionId' => 'yes', 'decidedBy' => $actor,
+    ]]);
     expect(fn () => chat()->applyStagedWrite('late-registration', 'survivor-ap'))->toThrow(ChatException::class, 'approval.staged-write');
     $write = new SurvivorWrite;
     bindHost()->stagedWrite('survivor-write', $write);

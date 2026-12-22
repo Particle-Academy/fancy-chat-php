@@ -138,7 +138,7 @@ $mutations = [
     ['truncate never runs', 'src/FancyChat.php', "        if (\$supersedes !== null && \$policy === 'truncate') {\n            // Truncate first", "        if (false) {\n            // Truncate first"],
     ['truncate never retracts', 'src/FancyChat.php', "            \$this->truncateBranch(\$threadId, \$messageId);\n", "            ;\n"],
     ['truncate leaves the parked turn', 'src/FancyChat.php', "            \$this->cancelBranchTurns(\$threadId, \$supersededId);\n", "            ;\n"],
-    ['a parked branch turn is never settled', 'src/FancyChat.php', "\$turn['idle'] || in_array(\$outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)", "in_array(\$outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)"],
+    ['a parked branch turn is never settled', 'src/FancyChat.php', "\$turn['idle'] || \$outcome === CancelOutcome::OK", "\$outcome === CancelOutcome::OK"],
     ['truncate queues behind the dead turn', 'src/FancyChat.php', "\$busy = \$this->activeTurn(\$state) !== null;", "\$busy = \$this->activeTurn(\$state) !== null || \$createdSeq !== null;"],
     ['branch turns include settled ones', 'src/Contract/Projection.php', "if (\$t['state'] !== 'settled' && isset(\$referenced[\$t['turnId']])) {", "if (isset(\$referenced[\$t['turnId']])) {"],
     ['branch turns ignore approvals', 'src/Contract/Projection.php', "if (isset(\$ids[\$a['approvalId']]) && is_string(\$a['turnId'] ?? null)) {", 'if (false) {'],
@@ -297,8 +297,7 @@ $mutations = [
             return;
         }', ''],
     ['parking id conflict leaves an orphan event', 'src/FancyChat.php', '$this->heldNudges !== null && $this->store instanceof LocksThreads', 'false'],
-    ['review: public-application-resume', 'src/FancyChat.php', '        $this->store->setHitlState($approvalId, $expected);
-        $this->resumeIfReady($threadId, $record[\'turnId\'] ?? null, $final, null);', '        $this->store->setHitlState($approvalId, $expected);'],
+    ['review: public-application-resume', 'src/FancyChat.php', '        $this->resumeIfReady($threadId, $final[\'turnId\'] ?? null, $final, null);', ''],
     ['review: configured-migration', 'database/migrations/2026_12_22_000000_bound_fancy_chat_execution_tickets.php', 'Schema::connection(config(\'fancy-chat.connection\'))->table', 'Schema::table'],
     ['review: queued-resume-idle', 'src/FancyChat.php', '($this->store instanceof PendingExecutions && $this->store->executionIsWaiting($threadId, $turn[\'turnId\']))', 'false'],
     ['review: cancelling-job-arrival', 'src/FancyChat.php', 'if ($turn[\'state\'] === \'cancelling\') {
@@ -319,6 +318,41 @@ $mutations = [
                 return null;
             }
             foreach ($prepared as $event)'],
+    ['rereview: ended-answer-compatibility', 'src/FancyChat.php', 'if ($record[\'state\'] !== \'open\') {
+                throw new ChatException(\'question.state\', 409);', 'if ($record[\'state\'] !== \'open\' || (is_string($record[\'turnId\'] ?? null) && ! $this->acceptsTurnEvents($threadId, $record[\'turnId\']))) {
+                throw new ChatException(\'question.state\', 409);'],
+    ['rereview: retired-question-answer-claim', 'src/FancyChat.php', '$ended && $this->store->claim($questionId, \'withdrawn\', \'answering\')', 'false'],
+    ['rereview: single-decision-resume', 'src/FancyChat.php', '$this->applyStagedWriteOnce($threadId, $approvalId, $body[\'edited\'] ?? null, true);', '$this->applyStagedWrite($threadId, $approvalId, $body[\'edited\'] ?? null);'],
+    ['rereview: running-stop-confirmation', 'src/FancyChat.php', 'if ($turn[\'idle\'] || $outcome === CancelOutcome::OK) {
+            $this->settleCancelled', 'if ($turn[\'idle\'] || in_array($outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)) {
+            $this->settleCancelled'],
+    ['rereview: running-truncate-confirmation', 'src/FancyChat.php', 'if ($turn[\'idle\'] || $outcome === CancelOutcome::OK) {
+                $this->settleIfOpen', 'if ($turn[\'idle\'] || in_array($outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)) {
+                $this->settleIfOpen'],
+    ['rereview: missing-writer-completion', 'src/FancyChat.php', 'if ($decision !== \'reject\' && is_string($writeName)) {', 'if ($decision !== \'reject\' && is_string($writeName) && isset($this->stagedWrites[$writeName])) {'],
+    ['rereview: missing-writer-failure', 'src/FancyChat.php', '[\'ok\' => false, \'error\' => \'apply.unregistered\']', '[\'ok\' => true, \'error\' => \'apply.unregistered\']'],
+    ['rereview: best-effort-expiry', 'src/FancyChat.php', '            try {
+                $this->store->expireExecutions($this->now());
+            } catch (Throwable $error) {
+                // Collection is best effort. Ticket admission still enforces
+                // expiry independently, even if the host\'s reporter fails.
+                try {
+                    $this->report($error);
+                } catch (Throwable) {
+                }
+            }', '            $this->store->expireExecutions($this->now());'],
+    ['rereview: best-effort-reporter', 'src/FancyChat.php', '                } catch (Throwable) {
+                }
+            }
+        }
+        $issued', '                } catch (Throwable) {
+                    throw $error;
+                }
+            }
+        }
+        $issued'],
+    ['rereview: ended-answer-no-resume', 'src/FancyChat.php', 'if ($turn === null || $turn[\'state\'] !== \'awaiting-human\') {', 'if ($turn === null) {'],
+    ['rereview: direct-application-registration', 'src/FancyChat.php', 'if ($write === null && ! $failUnregistered) {', 'if (false) {'],
 ];
 
 $failed = [];

@@ -19,6 +19,7 @@ final class ObservedStore implements ExecutionTickets, LocksThreads, PendingExec
     public ?Closure $beforeAppend = null;
     public ?Closure $afterRead = null;
     public ?Closure $locateRead = null;
+    public ?Closure $beforeExpire = null;
     public array $foreignOwners = [];
 
     public function __construct(private ThreadEventStore $inner) {}
@@ -157,6 +158,9 @@ final class ObservedStore implements ExecutionTickets, LocksThreads, PendingExec
     public function expireExecutions(int $nowMs): void
     {
         $this->trace[] = ['method' => 'expireExecutions', 'depth' => $this->depth, 'args' => [$nowMs]];
+        if ($this->beforeExpire !== null) {
+            ($this->beforeExpire)();
+        }
         $this->inner->expireExecutions($nowMs);
     }
 

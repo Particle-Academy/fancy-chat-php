@@ -880,7 +880,7 @@ final class FancyChat
                 continue;
             }
             $outcome = $this->cancelBackend($threadId, $turnId, 'stop');
-            if ($turn['idle'] || in_array($outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)) {
+            if ($turn['idle'] || $outcome === CancelOutcome::OK) {
                 $this->settleIfOpen($threadId, $turnId, 'cancelled');
             }
         }
@@ -1083,7 +1083,16 @@ final class FancyChat
         // This scans other threads too. Never acquire their rows while holding
         // the dispatch thread's lock (in particular on MySQL).
         if ($this->store instanceof ExecutionTickets) {
-            $this->store->expireExecutions($this->now());
+            try {
+                $this->store->expireExecutions($this->now());
+            } catch (Throwable $error) {
+                // Collection is best effort. Ticket admission still enforces
+                // expiry independently, even if the host's reporter fails.
+                try {
+                    $this->report($error);
+                } catch (Throwable) {
+                }
+            }
         }
         $issued = $this->locked($input->threadId, function () use ($ticket, $input): bool {
             if (! $this->acceptsTurnEvents($input->threadId, $input->turnId)) {
@@ -1838,8 +1847,8 @@ final class FancyChat
             throw $e;
         }
         $writeName = $record['stagedWrite'] ?? null;
-        if ($decision !== 'reject' && is_string($writeName) && isset($this->stagedWrites[$writeName])) {
-            $this->applyStagedWrite($threadId, $approvalId, $body['edited'] ?? null);
+        if ($decision !== 'reject' && is_string($writeName)) {
+            $this->applyStagedWriteOnce($threadId, $approvalId, $body['edited'] ?? null, true);
         }
         $final = $this->findRecord($this->snapshot($threadId), 'approvals', 'approvalId', $approvalId);
         $this->store->setHitlState($approvalId, (string) $final['state']);
@@ -1914,8 +1923,8 @@ final class FancyChat
                 $this->append($threadId, ['type' => 'approval.withdrawn', 'turnId' => $turnId, 'data' => ['approvalId' => $a['approvalId']]]);
             }
         }
-        // The v1 wire contract has no question-withdrawn event. Close its
-        // admission index instead; the historical question remains in replay.
+        // The v1 wire contract has no question-withdrawn event. Retire its
+        // actionable index; a human may still record an answer without a resume.
         foreach ($state['questions'] as $question) {
             if (($question['turnId'] ?? null) === $turnId && $question['state'] === 'open') {
                 $this->store->claim($question['questionId'], 'open', 'withdrawn');
@@ -1930,7 +1939,14 @@ final class FancyChat
      */
     public function applyStagedWrite(string $threadId, string $approvalId, mixed $edited = null): void
     {
-        [$record, $write] = $this->locked($threadId, function () use ($threadId, $approvalId): array {
+        $final = $this->applyStagedWriteOnce($threadId, $approvalId, $edited);
+        $this->resumeIfReady($threadId, $final['turnId'] ?? null, $final, null);
+    }
+
+    /** Applies once; the caller owns the single resume for this completion. */
+    private function applyStagedWriteOnce(string $threadId, string $approvalId, mixed $edited, bool $failUnregistered = false): array
+    {
+        [$record, $write] = $this->locked($threadId, function () use ($threadId, $approvalId, $failUnregistered): array {
             $record = $this->findRecord($this->snapshot($threadId), 'approvals', 'approvalId', $approvalId);
             if ($record === null || ! in_array($record['state'], ['approved', 'edited'], true) || ! Hitl::canDecide($record['decidedBy'] ?? null)) {
                 throw new ChatException('approval.undecided', 409);
@@ -1938,7 +1954,10 @@ final class FancyChat
             if (is_string($record['turnId'] ?? null) && ! $this->acceptsTurnEvents($threadId, $record['turnId'])) {
                 throw new ChatException('approval.state', 409);
             }
-            $write = $this->stagedWrites[$record['stagedWrite'] ?? ''] ?? throw new ChatException('approval.staged-write', 409);
+            $write = $this->stagedWrites[$record['stagedWrite'] ?? ''] ?? null;
+            if ($write === null && ! $failUnregistered) {
+                throw new ChatException('approval.staged-write', 409);
+            }
             // A public host application can race the decider's application too.
             // Keep callbacks outside the lock, but atomically reserve this one.
             foreach (['deciding', 'approved', 'edited', 'pending'] as $from) {
@@ -1949,7 +1968,8 @@ final class FancyChat
             throw new ChatException('approval.in-flight', 409);
         });
         try {
-            $result = $write->apply($record, (string) $record['decision'], $edited);
+            $result = $write === null ? ['ok' => false, 'error' => 'apply.unregistered']
+                : $write->apply($record, (string) $record['decision'], $edited);
         } catch (Throwable $e) {
             $this->report($e);
             $result = ['ok' => false, 'error' => 'apply.exception'];
@@ -1966,7 +1986,7 @@ final class FancyChat
             throw new ChatException('approval.state', 409);
         }
         $this->store->setHitlState($approvalId, $expected);
-        $this->resumeIfReady($threadId, $record['turnId'] ?? null, $final, null);
+        return $final;
     }
 
     /**
@@ -1984,15 +2004,18 @@ final class FancyChat
         $this->authorize($request, $threadId, 'decide');
         [$record, $final] = $this->locked($threadId, function () use ($threadId, $questionId, $body, $actor): array {
             $record = $this->findRecord($this->snapshot($threadId), 'questions', 'questionId', $questionId) ?? throw new ChatException('question.unknown', 404);
-            if ($record['state'] !== 'open' || (is_string($record['turnId'] ?? null) && ! $this->acceptsTurnEvents($threadId, $record['turnId']))) {
+            if ($record['state'] !== 'open') {
                 throw new ChatException('question.state', 409);
             }
+            $ended = is_string($record['turnId'] ?? null) && ! $this->acceptsTurnEvents($threadId, $record['turnId']);
             $draft = ['values' => Json::isObject($body['values'] ?? null) ? $body['values'] : [], 'notes' => Json::isObject($body['notes'] ?? null) ? $body['notes'] : []];
             $check = Hitl::canSubmitAnswer($record, $draft);
             if (! $check['ok']) {
                 throw new ChatException($check['error'], 422);
             }
-            if (! $this->store->claim($questionId, 'open', 'answering')) {
+            $claimed = $this->store->claim($questionId, 'open', 'answering') ? 'open'
+                : ($ended && $this->store->claim($questionId, 'withdrawn', 'answering') ? 'withdrawn' : null);
+            if ($claimed === null) {
                 throw new ChatException('question.in-flight', 409);
             }
             try {
@@ -2003,7 +2026,7 @@ final class FancyChat
                     'notes' => $draft['notes'],
                 ]]);
             } catch (Throwable $e) {
-                $this->store->setHitlState($questionId, 'open');
+                $this->store->setHitlState($questionId, $claimed);
 
                 throw $e;
             }
@@ -2118,7 +2141,7 @@ final class FancyChat
         $turnId = $turn['turnId'];
         $outcome = $this->cancelBackend($threadId, $turnId, $mode);
         // Even unsupported/throwing transports cannot leave an inactive turn actionable.
-        if ($turn['idle'] || in_array($outcome, [CancelOutcome::OK, CancelOutcome::NO_TURN, CancelOutcome::NOT_RUNNING], true)) {
+        if ($turn['idle'] || $outcome === CancelOutcome::OK) {
             $this->settleCancelled($threadId, $turnId);
         }
         if ($this->turnIsSettled($threadId, $turnId)) {

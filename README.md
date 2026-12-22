@@ -439,14 +439,27 @@ an unstarted queued resume can be stopped immediately without waiting for a
 backend that has not run. A running backend still discards output after a stop
 and settles when cancellation is confirmed, it returns, or the reaper ends it.
 Pending turn-bound approvals are withdrawn at settlement. Bound questions
-remain in v1 replay (which has no withdrawal event), but their answer admission
-closes and they cannot block typed approval of a later turn.
+remain in v1 replay (which has no withdrawal event). A valid human answer still
+returns 200 and records the answer so an existing client can clear the question;
+it does not resume ended work or apply a write. Server typed-approval selection
+skips ended questions, and ended approvals still refuse.
 
 A parked turn waits for its approved staged writes to finish before resuming.
-Failed writes release the wait. If a worker is lost or its outcome cannot be
+One decision resumes at most once, including with the synchronous queue driver.
+An endpoint decision naming an unregistered writer immediately records
+apply-failed with apply.unregistered and releases the wait. Direct host-recorded
+decisions can still be completed later through applyStagedWrite after registering
+the writer. Other failed writes release the wait too. If a worker is lost or
+its outcome cannot be
 published, the application reservation stays closed: do not repeat the external
 write. The scheduled reaper ends that stale turn after `reaper.timeout_ms`, even
 when `reaper.include_parked` is off, and advances the next queued message.
+
+Remote no-turn/not-running responses do not prove a started job has returned.
+Only an unstarted job or confirmed cancellation settles immediately; an active
+job discards output and waits for return or reaping. Global waiting-ticket
+collection is best effort, including a failing exception reporter. Individual
+ticket claims still enforce their expiry before any backend entry.
 
 When upgrading to 0.6.0, stop queue workers, apply the new execution-ticket
 migration, then restart the workers. A pre-upgrade job without a ticket records
