@@ -13,6 +13,15 @@ use stdClass;
  */
 final class Json
 {
+    /**
+     * How deep an event or part may nest. A snapshot or a `thread.reset` in a poll
+     * wraps it in a few levels more, and a client may decode with PHP's default of 512.
+     */
+    public const int MAX_DEPTH = 500;
+
+    /** How deep stored and outgoing JSON may be: more, for what older versions stored. */
+    public const int READ_DEPTH = 1024;
+
     /** Fields whose value is a JSON object on the wire, even when empty. */
     private const array MAP_KEYS = [
         'data', 'args', 'values', 'notes', 'snapshot', 'actor', 'author', 'decidedBy', 'answeredBy',
@@ -48,10 +57,15 @@ final class Json
         return is_int($value) || (is_float($value) && is_finite($value));
     }
 
-    /** The byte size fancy-chat-js measures: unescaped slashes and unicode. */
-    public static function bytes(mixed $value): int
+    /**
+     * The byte size fancy-chat-js measures: unescaped slashes and unicode. Null
+     * when it nests deeper than MAX_DEPTH.
+     */
+    public static function bytes(mixed $value): ?int
     {
-        return strlen((string) json_encode(self::toWire($value), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $json = json_encode(self::toWire($value), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE, self::MAX_DEPTH);
+
+        return $json === false && json_last_error() === JSON_ERROR_DEPTH ? null : strlen((string) $json);
     }
 
     /** JavaScript's String.prototype.trim: every Unicode white space and line terminator. */
@@ -91,6 +105,12 @@ final class Json
 
     public static function encode(mixed $value): string
     {
-        return json_encode(self::toWire($value), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return json_encode(self::toWire($value), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR, self::READ_DEPTH);
+    }
+
+    /** What `encode` wrote, as the store reads it back. */
+    public static function decode(string $json): mixed
+    {
+        return json_decode($json, true, self::READ_DEPTH, JSON_THROW_ON_ERROR);
     }
 }

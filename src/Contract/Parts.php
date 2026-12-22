@@ -124,8 +124,14 @@ final class Parts
         if (! is_string($p['id'] ?? null) || $p['id'] === '') {
             return self::fail('part.id');
         }
-        if ($depth === 1 && Json::bytes($p) > $limits['maxPartBytes']) {
-            return self::fail('part.size');
+        if ($depth === 1) {
+            $bytes = Json::bytes($p);
+            if ($bytes === null) {
+                return self::fail('part.shape');
+            }
+            if ($bytes > $limits['maxPartBytes']) {
+                return self::fail('part.size');
+            }
         }
         if (! is_string($p['kind'] ?? null)) {
             return self::fail('part.kind');

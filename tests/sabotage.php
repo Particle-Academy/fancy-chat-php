@@ -234,6 +234,10 @@ $mutations = [
     ['qr: English phrases not refused', 'src/FancyChat.php', "\$out = [...TypedApproval::ENGLISH['approve'], ...TypedApproval::ENGLISH['reject']];", '$out = [];'],
     ['qr: host phrases not refused', 'src/FancyChat.php', "                    if (is_string(\$phrase)) {\n                        \$out[] = \$phrase;", "                    if (false) {\n                        \$out[] = \$phrase;"],
     ['qr: offered before the next turn is dequeued', 'src/FancyChat.php', "            \$this->dequeueNext(\$threadId);\n            // After the settle", "            \$this->offerSuggestions(\$threadId, \$turnId);\n            \$this->dequeueNext(\$threadId);\n            // After the settle"],
+    ['deep parts stored', 'src/Contract/Parts.php', 'if ($bytes === null) {', 'if (false) {'],
+    ['deep events stored', 'src/FancyChat.php', 'if ($bytes === null) {', 'if (false) {'],
+    ['a stored event as deep as before unreadable', 'src/Contract/Json.php', 'READ_DEPTH = 1024', 'READ_DEPTH = 512'],
+    ['write depth leaves no room for the snapshot', 'src/Contract/Json.php', 'MAX_DEPTH = 500', 'MAX_DEPTH = 512'],
 ];
 
 $failed = [];

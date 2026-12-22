@@ -53,7 +53,7 @@ final class DatabaseThreadEventStore implements ThreadEventStore
             ->orderBy('seq')
             ->limit($limit)
             ->pluck('payload')
-            ->map(fn (string $payload): array => json_decode($payload, true, 512, JSON_THROW_ON_ERROR))
+            ->map(fn (string $payload): array => Json::decode($payload))
             ->all();
     }
 
@@ -69,7 +69,7 @@ final class DatabaseThreadEventStore implements ThreadEventStore
             return ['seq' => 0, 'state' => Projection::emptyState()];
         }
 
-        return ['seq' => (int) $row->checkpoint_seq, 'state' => json_decode($row->checkpoint, true, 512, JSON_THROW_ON_ERROR)];
+        return ['seq' => (int) $row->checkpoint_seq, 'state' => Json::decode($row->checkpoint)];
     }
 
     public function prune(string $threadId, int $keep): void

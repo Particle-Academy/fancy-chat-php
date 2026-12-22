@@ -8,6 +8,15 @@ version number is not a stability promise until 1.0; read the entry.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A thread that could no longer be read is readable again.** An event could be stored
+  that nested deeper than the server could send back, and every read of its thread then
+  failed. Such threads read normally once you upgrade; nothing is lost and there is
+  nothing to run. New events and parts may nest at most 500 levels: a message is refused
+  with `part.shape` or `event.data` (422), and a backend's event is refused like any other
+  invalid one. **What to do:** nothing.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

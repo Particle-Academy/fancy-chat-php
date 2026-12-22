@@ -241,7 +241,11 @@ final class FancyChat
         if (! $valid['ok']) {
             throw new ChatException($valid['error'], 422);
         }
-        if (Json::bytes($event) > (int) $this->cfg('limits.event_bytes', 262144)) {
+        $bytes = Json::bytes($event);
+        if ($bytes === null) {
+            throw new ChatException('event.data', 422);
+        }
+        if ($bytes > (int) $this->cfg('limits.event_bytes', 262144)) {
             throw new ChatException('event.size', 413);
         }
 
