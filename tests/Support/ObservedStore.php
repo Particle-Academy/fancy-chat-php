@@ -15,6 +15,9 @@ final class ObservedStore implements ExecutionTickets, LocksThreads, ThreadEvent
     public int $depth = 0;
     public array $trace = [];
     public ?Closure $beforeIndex = null;
+    public ?Closure $beforeAppend = null;
+    public ?Closure $afterRead = null;
+    public ?Closure $locateRead = null;
     public array $foreignOwners = [];
 
     public function __construct(private ThreadEventStore $inner) {}
@@ -34,13 +37,17 @@ final class ObservedStore implements ExecutionTickets, LocksThreads, ThreadEvent
     public function append(string $threadId, array $event, int $nowMs): array
     {
         $this->trace[] = ['method' => 'append', 'depth' => $this->depth, 'args' => [$threadId, $event, $nowMs]];
+        if ($this->beforeAppend !== null) {
+            ($this->beforeAppend)($threadId, $event);
+        }
         return $this->inner->append($threadId, $event, $nowMs);
     }
 
     public function after(string $threadId, int $after, int $limit): array
     {
         $this->trace[] = ['method' => 'after', 'depth' => $this->depth, 'args' => [$threadId, $after, $limit]];
-        return $this->inner->after($threadId, $after, $limit);
+        $events = $this->inner->after($threadId, $after, $limit);
+        return $this->afterRead === null ? $events : ($this->afterRead)($threadId, $after, $limit, $events);
     }
 
     public function lastSeq(string $threadId): int
@@ -76,7 +83,8 @@ final class ObservedStore implements ExecutionTickets, LocksThreads, ThreadEvent
         if (isset($this->foreignOwners[$hitlId])) {
             return $this->foreignOwners[$hitlId];
         }
-        return $this->inner->locate($hitlId);
+        $owner = $this->inner->locate($hitlId);
+        return $this->locateRead === null ? $owner : ($this->locateRead)($hitlId, $owner);
     }
 
     public function claim(string $hitlId, string $from, string $to): bool

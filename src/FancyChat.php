@@ -271,7 +271,7 @@ final class FancyChat
             $data = Json::isObject($partial['data'] ?? null) ? ($partial['data'] ?? []) : [];
             $turnId = is_string($partial['turnId'] ?? null) ? $partial['turnId'] : ($this->activeTurn($this->snapshot($threadId))['turnId'] ?? null);
             if ($hitlType === 'approval.requested') {
-                [$record, $error] = $this->approvalRecord($data['approval'] ?? null, $turnId, $partial['runId'] ?? null, $origin);
+                [$record, $error] = $this->approvalRecord($data['approval'] ?? null, $turnId, $partial['runId'] ?? null, $origin, $threadId);
                 $data['approval'] = $record;
             } else {
                 [$record, $error] = $this->questionRecord($data['question'] ?? null, $turnId);
@@ -1652,7 +1652,7 @@ final class FancyChat
     }
 
     /** @return array{0: ?array<string, mixed>, 1: ?string} */
-    private function approvalRecord(mixed $a, ?string $turnId, mixed $runId, string $origin): array
+    private function approvalRecord(mixed $a, ?string $turnId, mixed $runId, string $origin, string $threadId): array
     {
         if (! Json::isObject($a) || ! is_string($a['approvalId'] ?? null) || $a['approvalId'] === '' || ! is_string($a['title'] ?? null) || ! Json::isList($a['options'] ?? null) || $a['options'] === []) {
             return [null, 'approval.record'];
@@ -1672,6 +1672,9 @@ final class FancyChat
         }
         if ($this->store->locate($a['approvalId']) !== null) {
             return [null, 'approval.duplicate'];
+        }
+        if ($turnId !== null && ! $this->locked($threadId, fn (): bool => $this->acceptsTurnEvents($threadId, $turnId))) {
+            throw new ChatException('approval.state', 409);
         }
         $write = is_string($a['stagedWrite'] ?? null) ? ($this->stagedWrites[$a['stagedWrite']] ?? null) : null;
         if ($write !== null) {
@@ -1890,14 +1893,24 @@ final class FancyChat
      */
     public function applyStagedWrite(string $threadId, string $approvalId, mixed $edited = null): void
     {
-        $record = $this->findRecord($this->snapshot($threadId), 'approvals', 'approvalId', $approvalId);
-        if ($record === null || ! in_array($record['state'], ['approved', 'edited'], true) || ! Hitl::canDecide($record['decidedBy'] ?? null)) {
-            throw new ChatException('approval.undecided', 409);
-        }
-        if (is_string($record['turnId'] ?? null) && ! $this->locked($threadId, fn (): bool => $this->acceptsTurnEvents($threadId, $record['turnId']))) {
-            throw new ChatException('approval.state', 409);
-        }
-        $write = $this->stagedWrites[$record['stagedWrite'] ?? ''] ?? throw new ChatException('approval.staged-write', 409);
+        [$record, $write] = $this->locked($threadId, function () use ($threadId, $approvalId): array {
+            $record = $this->findRecord($this->snapshot($threadId), 'approvals', 'approvalId', $approvalId);
+            if ($record === null || ! in_array($record['state'], ['approved', 'edited'], true) || ! Hitl::canDecide($record['decidedBy'] ?? null)) {
+                throw new ChatException('approval.undecided', 409);
+            }
+            if (is_string($record['turnId'] ?? null) && ! $this->acceptsTurnEvents($threadId, $record['turnId'])) {
+                throw new ChatException('approval.state', 409);
+            }
+            $write = $this->stagedWrites[$record['stagedWrite'] ?? ''] ?? throw new ChatException('approval.staged-write', 409);
+            // A public host application can race the decider's application too.
+            // Keep callbacks outside the lock, but atomically reserve this one.
+            foreach (['deciding', 'approved', 'edited', 'pending'] as $from) {
+                if ($this->store->claim($approvalId, $from, 'applying')) {
+                    return [$record, $write];
+                }
+            }
+            throw new ChatException('approval.in-flight', 409);
+        });
         try {
             $result = $write->apply($record, (string) $record['decision'], $edited);
         } catch (Throwable $e) {
@@ -1909,6 +1922,13 @@ final class FancyChat
             $data['error'] = is_string($result['error'] ?? null) ? $result['error'] : 'apply.failed';
         }
         $this->append($threadId, ['type' => 'approval.applied', 'turnId' => $record['turnId'] ?? null, 'data' => $data]);
+        $expected = Machines::approval($record['state'], $data['ok'] ? 'apply' : 'apply-fail')['to'] ?? null;
+        $final = $this->findRecord($this->snapshot($threadId), 'approvals', 'approvalId', $approvalId);
+        if (! is_string($expected) || ($final['state'] ?? null) !== $expected) {
+            // An uncertain publication must not reopen the application claim.
+            throw new ChatException('approval.state', 409);
+        }
+        $this->store->setHitlState($approvalId, $expected);
     }
 
     /**

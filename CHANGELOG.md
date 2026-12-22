@@ -10,6 +10,14 @@ version number is not a stability promise until 1.0; read the entry.
 
 ### Fixed
 
+- **0.6.0: reserve staged-write application before calling the host.** Overlapping
+  public application calls cannot repeat a write already being applied by a
+  decision. The reservation and fresh approval read share the thread lock;
+  callbacks run after it is released. An uncertain outcome publication keeps
+  the reservation closed for explicit reconciliation. Requests already bound
+  to a terminal turn refuse before calling a preview, while the final locked
+  check still rejects a turn that ends during preview.
+
 - **0.6.0: terminal turns cannot publish or authorize late approvals.** Backend
   event publication, a held approval batch and its park, and human decision
   admission now recheck the turn under the same thread lock as their write.
