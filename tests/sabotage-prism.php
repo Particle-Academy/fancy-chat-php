@@ -9,10 +9,11 @@ declare(strict_types=1);
  * restored in a `finally`. Exits 1 if any mutation survives, 2 if a mutation's
  * target text is missing (the list has drifted from the code).
  *
- *     php tests/sabotage.php
+ *     php tests/sabotage-prism.php [--shard=K/N] [--timeout=seconds] [--check-targets]
  */
 
 $root = dirname(__DIR__);
+require __DIR__.'/Support/sweep.php';
 $file = 'src/Prism/HarnessBackend.php';
 
 /** @var list<array{0: string, 1: string, 2: string, 3: string}> [name, file, search, replace] */
@@ -179,6 +180,8 @@ $mutations = [
 $failed = [];
 $missing = [];
 $checkOnly = in_array('--check-targets', $argv, true);
+$timeout = max(1, (int) sweepOption($argv, 'timeout', '240'));
+$mutations = sweepShard($mutations, $argv);
 foreach ($mutations as [$name, $target, $search, $replace]) {
     $path = $root.'/'.$target;
     $original = (string) file_get_contents($path);
@@ -197,16 +200,13 @@ foreach ($mutations as [$name, $target, $search, $replace]) {
     }
     try {
         file_put_contents($path, str_replace($search, $replace, $source));
-        $cmd = escapeshellarg(PHP_BINARY).' '.escapeshellarg($root.'/vendor/bin/pest').' --bail 2>&1';
-        $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
-        stream_get_contents($pipes[1]);
-        stream_get_contents($pipes[2]);
-        $code = proc_close($proc);
+        $code = sweepRun($root, getenv(), $timeout);
         if ($code === 0) {
             echo "SURVIVED {$name}\n";
             $failed[] = $name;
         } else {
-            echo "caught   {$name}\n";
+            // A mutation that never finishes cannot pass unnoticed either.
+            echo $code === null ? "caught   {$name} (no end within {$timeout} s)\n" : "caught   {$name}\n";
         }
     } finally {
         file_put_contents($path, $original);

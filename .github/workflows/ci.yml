@@ -113,29 +113,60 @@ jobs:
       - name: Run tests
         run: vendor/bin/pest --colors=always
 
-      # Breaks one clause at a time; every mutation must turn the suite red.
-      - name: Sabotage sweep
-        run: php tests/sabotage.php
-
-      # The Prism Harness mapping, attachments and the knowledge bridge (src/Prism/).
-      - name: Sabotage sweep (Prism)
-        run: php tests/sabotage-prism.php
-
       - name: Lint
         run: php tests/lint.php
 
       - name: Validate Composer manifest
         run: composer validate --strict
 
+  # Breaks one clause at a time; every mutation must turn the suite red. Split,
+  # because each mutation runs the suite again. sabotage-prism.php covers the
+  # Prism Harness mapping, attachments and the knowledge bridge (src/Prism/).
+  # It installs nothing the test job's allowlist check has not passed.
+  sabotage:
+    name: Sabotage ${{ matrix.shard }}/10
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.4"]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          extensions: mbstring, dom, zip, pdo_sqlite, intl
+        env:
+          update: true # latest patch, not the runner's preinstalled one
+      - name: Floor PHP at the PHP2Shell-patched release (CVE-2026-109618/109619)
+        run: php -r '$v=$argv[1]??PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION.".".PHP_RELEASE_VERSION; $f=["8.5"=>"8.5.12","8.4"=>"8.4.27","8.3"=>"8.3.36","8.2"=>"8.2.35"][implode(".",array_slice(explode(".",$v),0,2))]??(version_compare($v,"8.6",">=")?"8.6":"8.2.35"); if(version_compare($v,$f,"<")){echo "::error::PHP $v is below the PHP2Shell floor $f".PHP_EOL;exit(1);} echo "PHP $v >= PHP2Shell floor $f".PHP_EOL;'
+
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Sabotage sweep
+        run: php tests/sabotage.php --shard=${{ matrix.shard }}/10
+
+      - name: Sabotage sweep (Prism)
+        if: ${{ !cancelled() }}
+        run: php tests/sabotage-prism.php --shard=${{ matrix.shard }}/10
+
   # Rulesets require the literal "build" check. Keep the matrix labels and
-  # require every step above.
+  # require every job above.
   build:
     name: build
-    needs: test
+    needs: [test, sabotage]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require all PHP checks
         env:
           TEST_RESULT: ${{ needs.test.result }}
-        run: test "$TEST_RESULT" = success
+          SABOTAGE_RESULT: ${{ needs.sabotage.result }}
+        run: test "$TEST_RESULT" = success && test "$SABOTAGE_RESULT" = success

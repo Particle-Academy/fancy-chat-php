@@ -707,3 +707,51 @@ it('refuses an approval or question id its own thread already used', function (s
             ->and(chat()->store()->lastSeq('t_1'))->toBe($last);
     }
 })->with('stores');
+
+// ---------------------------------------------------------------- how a turn ends
+
+/** The withdrawals and settlements of a thread, in the order a client receives them. @return list<string> */
+function endings(string $thread): array
+{
+    $events = array_filter(chat()->store()->after($thread, 0, 1000), fn (array $e): bool => in_array($e['type'], ['approval.withdrawn', 'turn.settled'], true));
+
+    return array_values(array_map(fn (array $e): string => $e['type'].' '.($e['data']['approvalId'] ?? $e['data']['reason'] ?? $e['data']['action']), $events));
+}
+
+it('withdraws approvals before it ends the turn that asked for them', function (string $store, string $why): void {
+    chatApp(['fancy-chat.store' => $store, 'fancy-chat.reaper.timeout_ms' => 60_000, 'fancy-chat.reaper.include_parked' => $why === 'reaped']);
+    $first = $why === 'expired' ? ['approvalId' => 'ap_1', 'expiresAt' => SOON] : ['approvalId' => 'ap_1'];
+    bindHost()->backend(asking([$first, ['approvalId' => 'ap_2']]));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    tick(60_001);
+    expect(chat()->reap())->toBe(1)
+        ->and(endings('t_1'))->toBe(['approval.withdrawn ap_1', 'approval.withdrawn ap_2', $why === 'expired' ? 'turn.settled approval.expired' : 'turn.settled reap']);
+})->with('stores')->with(['expired', 'reaped']);
+
+it('refuses a decision for an ended turn whose approval an older version left pending', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store]);
+    $inputs = [];
+    bindHost()->backend(asking([['approvalId' => 'ap_1']], $inputs));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    $turnId = chat()->snapshot('t_1')['turns'][0]['turnId'];
+    // Straight into the store, as an older version logged it: the turn ends, the approval does not.
+    chat()->store()->append('t_1', ['type' => 'turn.settled', 'turnId' => $turnId, 'data' => ['turnId' => $turnId, 'action' => 'reap']], TestClock::$now);
+    $before = chat()->snapshot('t_1');
+    expect($before['turns'][0]['state'])->toBe('settled')->and($before['approvals'][0]['state'])->toBe('pending')
+        ->and(decide('ap_1', 'yes'))->toBe([409, 'approval.state'])
+        ->and(chat()->snapshot('t_1')['approvals'][0]['state'])->toBe('pending')
+        ->and(count($inputs))->toBe(1);
+})->with('stores');
+
+it('ends a turn stopped before its job, on a store that cannot say whether a job waits', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store]);
+    app()->instance(FancyChat\FancyChat::class, new FancyChat\FancyChat(app(), new FancyChat\Tests\Support\PlainStore(chat()->store()), app('config')));
+    Illuminate\Support\Facades\Queue::fake();
+    bindHost()->backend(new ScriptedBackend(fn (): iterable => [], CAN_CANCEL, 'not-running'));
+    http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    expect(chat()->snapshot('t_1')['turns'][0]['state'])->toBe('pending');
+    expect(stop())->toBe('not-running');
+    expect(chat()->snapshot('t_1')['turns'][0])->toMatchArray(['state' => 'settled', 'outcome' => 'cancelled']);
+    Illuminate\Support\Facades\Queue::pushed(FancyChat\Jobs\RunTurn::class)->first()->handle(chat());
+    expect(array_column(chat()->snapshot('t_1')['messages'], 'role'))->toBe(['user']);
+})->with('stores');

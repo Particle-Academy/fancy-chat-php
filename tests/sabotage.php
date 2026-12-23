@@ -12,10 +12,11 @@ declare(strict_types=1);
  * The fixture-pin test is skipped during the sweep (FANCY_CHAT_SABOTAGE=1), so
  * a mutation of machines.json has to be caught by BEHAVIOUR, not by its hash.
  *
- *     php tests/sabotage.php
+ *     php tests/sabotage.php [--shard=K/N] [--timeout=seconds] [--check-targets]
  */
 
 $root = dirname(__DIR__);
+require __DIR__.'/Support/sweep.php';
 
 /** @var list<array{0: string, 1: string, 2: string, 3: string}> [name, file, search, replace] */
 /*
@@ -358,6 +359,8 @@ $mutations = [
 $failed = [];
 $missing = [];
 $checkOnly = in_array('--check-targets', $argv, true);
+$timeout = max(1, (int) sweepOption($argv, 'timeout', '240'));
+$mutations = sweepShard($mutations, $argv);
 foreach ($mutations as [$name, $file, $search, $replace]) {
     $path = $root.'/'.$file;
     $original = (string) file_get_contents($path);
@@ -373,18 +376,13 @@ foreach ($mutations as [$name, $file, $search, $replace]) {
     }
     try {
         file_put_contents($path, str_replace($search, $replace, $candidate));
-        $cmd = escapeshellarg(PHP_BINARY).' '.escapeshellarg($root.'/vendor/bin/pest').' --bail 2>&1';
-        $env = getenv();
-        $env['FANCY_CHAT_SABOTAGE'] = '1';
-        $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, $env);
-        stream_get_contents($pipes[1]);
-        stream_get_contents($pipes[2]);
-        $code = proc_close($proc);
+        $code = sweepRun($root, ['FANCY_CHAT_SABOTAGE' => '1'] + getenv(), $timeout);
         if ($code === 0) {
             echo "SURVIVED {$name}\n";
             $failed[] = $name;
         } else {
-            echo "caught   {$name}\n";
+            // A mutation that never finishes cannot pass unnoticed either.
+            echo $code === null ? "caught   {$name} (no end within {$timeout} s)\n" : "caught   {$name}\n";
         }
     } finally {
         file_put_contents($path, $original);
