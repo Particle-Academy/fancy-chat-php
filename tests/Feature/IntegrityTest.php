@@ -755,3 +755,15 @@ it('ends a turn stopped before its job, on a store that cannot say whether a job
     Illuminate\Support\Facades\Queue::pushed(FancyChat\Jobs\RunTurn::class)->first()->handle(chat());
     expect(array_column(chat()->snapshot('t_1')['messages'], 'role'))->toBe(['user']);
 })->with('stores');
+
+it('withdraws an approval no turn owns when the message above it is edited away', function (string $store): void {
+    chatApp(['fancy-chat.store' => $store, 'fancy-chat.edit_resend.policy' => 'truncate']);
+    bindHost()->backend(replyBackend());
+    $first = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('go'), 'human:u_1');
+    $messageId = chat()->snapshot('t_1')['messages'][0]['id'];
+    chat()->append('t_1', ['type' => 'approval.requested', 'data' => ['approval' => ['approvalId' => 'ap_free', 'title' => 'Send it?', 'options' => yesNo()]]]);
+    $edited = http('POST', '/fancy-chat/threads/t_1/messages', textMessage('edited') + ['supersedes' => $messageId], 'human:u_1');
+    expect([$first['status'], $edited['status']])->toBe([201, 201])
+        ->and(chat()->snapshot('t_1')['approvals'][0]['state'])->toBe('withdrawn')
+        ->and(decide('ap_free', 'yes'))->toBe([409, 'approval.state']);
+})->with('stores');
