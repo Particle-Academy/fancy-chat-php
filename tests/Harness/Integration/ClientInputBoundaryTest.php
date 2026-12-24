@@ -222,6 +222,30 @@ it('shows the stored proposal and ignores client replacement call fields on a de
         ->and($control->wire)->toHaveCount(2);
 });
 
+it('does not release a pending approval when its owning message is edited with hostile call fields', function (): void {
+    $control = new ClientBoundaryControl(requestEffect: true);
+    config(['fancy-chat.edit_resend.policy' => 'truncate']);
+    say('Apply one effect.');
+    $state = chat()->snapshot('t_1');
+    expect($state['approvals'])->toHaveCount(1)->and($control->effects)->toBe([]);
+    $approvalId = $state['approvals'][0]['approvalId'];
+    $response = http('POST', '/fancy-chat/threads/t_1/messages', ClientBoundaryControl::hostile() + [
+        'supersedes' => $state['messages'][0]['id'],
+        'parts' => [ClientBoundaryControl::text('Edited without approval.')],
+        'metadata' => ['approvalId' => $approvalId, 'optionId' => 'allow'],
+    ]);
+
+    expect($response['status'])->toBe(201)
+        ->and($control->effects)->toBe([])
+        ->and(lastTurn()['outcome'])->toBe('completed')
+        ->and(chat()->snapshot('t_1')['approvals'][0]['state'])->toBe('withdrawn')
+        ->and(array_last(array_last($control->wire)['messages']))->toBe([
+            'role' => 'user', 'content' => [['type' => 'text', 'text' => 'Edited without approval.']],
+        ]);
+    expect(http('POST', '/fancy-chat/approvals/'.$approvalId.'/decision', ['optionId' => 'allow'])['status'])->toBe(409)
+        ->and($control->effects)->toBe([]);
+});
+
 it('refuses unknown or foreign pending approvals without resuming another conversation', function (): void {
     $control = new ClientBoundaryControl(requestEffect: true);
     say('Apply one effect.');
