@@ -8,6 +8,12 @@ version number is not a stability promise until 1.0; read the entry.
 
 ## [Unreleased]
 
+### Added
+
+- Native client-boundary controls for message roles, display parts, nested
+  metadata, imported text, edits and stored approval decisions. These use real
+  chat routes and Harness sessions with scripted provider HTTP streams.
+
 ## [0.6.0] - 2026-12-22
 
 ### Upgrading from 0.5
