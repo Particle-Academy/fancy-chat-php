@@ -42,10 +42,12 @@ Laravel 13, PHP 8.4.
 
 Nothing works until the host binds an actor resolver and an access resolver:
 every route answers `403 chat.unconfigured` until then. No user model is
-assumed; an actor is `{kind, id, label?}` from your own resolver. `label` (a
-display name, a non-empty string) is kept on the events the actor writes and on
-the messages they author; it is shown, never compared: decisions match `kind` and
-`id` alone.
+assumed; a request actor is `{kind, id, label?}` from your own resolver. A backend
+event may supply its own agent actor with the same optional `label`. A non-empty
+string label is kept on the event and inherited by messages without an explicit
+author, including snapshots and replay. Empty or non-string labels and unknown
+backend actor fields are dropped. Labels are display text, never identity:
+ownership and decisions still match `kind` and `id` alone.
 
 ```php
 use FancyChat\Facades\FancyChat;

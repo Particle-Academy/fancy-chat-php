@@ -8,6 +8,13 @@ version number is not a stability promise until 1.0; read the entry.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep a backend agent's non-empty string actor label in events and message
+  snapshots, including replay and checkpoints. Empty/non-string labels and
+  unknown actor fields remain omitted. Ownership and approvals still use kind
+  and id, and actors without labels keep the same shape.
+
 ### Added
 
 - Native client-boundary controls for message roles, display parts, nested

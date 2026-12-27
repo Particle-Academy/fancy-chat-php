@@ -34,6 +34,12 @@ side is `@particle-academy/fancy-chat-js` (the wire contract) and
   returning the Harness `Session` for a thread. Optional arguments: `prompt`,
   `present`, `sessionClass`, `attachments`. The seam is
   `FancyChat\Backend\AgentBackend` (`start`, `cancel`, `capabilities`).
+- **Agent display labels:** backend events may set `actor` to
+  `{kind: "agent", id, label?}`. Non-empty string labels survive events,
+  snapshots and replay; messages inherit them without an explicit author.
+  Empty/non-string labels and unknown backend actor fields are dropped.
+  Request actors still come from the host resolver. Labels never change
+  ownership or approvals, which compare kind and id.
 - **Routes** mount under `fancy-chat` (configurable, or off with
   `fancy-chat.routes`): messages, SSE events, long-poll, snapshot, capabilities,
   retry, cancel, unsend, approval decision, question answer, undo revert. The full

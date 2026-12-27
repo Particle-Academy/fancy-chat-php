@@ -28,6 +28,10 @@ require __DIR__.'/Support/sweep.php';
  * ignores enabled') and caught.
  */
 $mutations = [
+    ['backend agent label discarded', 'src/FancyChat.php', "\$eventActor['label'] = \$label;", ';'],
+    ['backend nonstring label kept', 'src/FancyChat.php', "if (is_string(\$label) && \$label !== '')", "if (\$label !== '')"],
+    ['backend empty label kept', 'src/FancyChat.php', "if (is_string(\$label) && \$label !== '')", 'if (is_string($label))'],
+    ['backend actor fields unfiltered', 'src/FancyChat.php', "'actor' => \$eventActor", "'actor' => \$actor"],
     // The contract port.
     ['unknown major accepted', 'src/Contract/Envelope.php', '(int) $e[\'v\'] !== 1', '(int) $e[\'v\'] === 99'],
     ['seq zero accepted', 'src/Contract/Envelope.php', '! Json::isInteger($seq) || $seq < 1', '! Json::isInteger($seq) || $seq < 0'],

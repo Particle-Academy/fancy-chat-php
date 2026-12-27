@@ -606,7 +606,7 @@ final class FancyChat
 
     // ------------------------------------------------------------ the host
 
-    /** @return array{kind: string, id: string} */
+    /** @return array{kind: string, id: string, label?: string} */
     public function resolveActor(Request $request): array
     {
         if ($this->actorResolver === null || $this->accessResolver === null) {
@@ -1588,7 +1588,12 @@ final class FancyChat
             return;
         }
 
-        $event = ['type' => $type, 'actor' => ['kind' => 'agent', 'id' => $actor['id']], 'turnId' => $turnId, 'data' => $data];
+        $eventActor = ['kind' => 'agent', 'id' => $actor['id']];
+        $label = $actor['label'] ?? null;
+        if (is_string($label) && $label !== '') {
+            $eventActor['label'] = $label;
+        }
+        $event = ['type' => $type, 'actor' => $eventActor, 'turnId' => $turnId, 'data' => $data];
         foreach (['runId', 'parentRunId', 'rootRunId'] as $key) {
             if (array_key_exists($key, $raw)) {
                 $event[$key] = $raw[$key];
