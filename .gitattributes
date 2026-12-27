@@ -1,2 +1,3 @@
 conformance/*.json text eol=lf
 contract/*.json text eol=lf
+*.php text eol=lf
